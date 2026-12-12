@@ -233,6 +233,31 @@ class MainViewModel(application: Application, private val savedState: SavedState
         publishReorder(draft.copy(orderedIds = ids))
     }
 
+    /** Start from the displayed order without changing the user's sorting preference until a drop is saved. */
+    fun beginBookmarkDrag(visibleIds: List<String>): Boolean {
+        val home = mutableState.value
+        if (home.loading || home.error != null || home.selectionMode || home.tagSaving || home.importingLocal ||
+            home.editor != null || home.tagEditor != null || transferBlocked()) return false
+        if (visibleIds.size < 2) return false
+        val library = repository.library.value
+        val ids = visibleIds.toList()
+        val draft = ReorderUiState(
+            target = OrderTarget.BOOKMARKS,
+            baseOrder = library.bookmarks.map { it.id },
+            orderedIds = ids,
+            query = home.query,
+            filter = home.tagFilter,
+            epoch = container.transferGate.epoch,
+            sourceFilter = home.sourceFilter,
+            inline = true,
+            initialOrder = ids,
+        )
+        // Stale UI IDs, duplicate IDs and a changed filter must never move hidden or missing items.
+        if (!reorderMatches(draft, library)) return false
+        publishReorder(draft)
+        return true
+    }
+
     fun moveReorder(id: String, toIndex: Int) {
         val draft = mutableState.value.reorder ?: return
         if (draft.saving) return
@@ -249,6 +274,10 @@ class MainViewModel(application: Application, private val savedState: SavedState
     fun saveReorder() {
         val draft = mutableState.value.reorder ?: return
         if (draft.saving) return
+        if (draft.inline && draft.orderedIds == draft.initialOrder) {
+            publishReorder(null)
+            return
+        }
         mutableState.update { it.copy(reorder = draft.copy(saving = true, error = null)) }
         viewModelScope.launch {
             try {
@@ -257,13 +286,21 @@ class MainViewModel(application: Application, private val savedState: SavedState
                         throw OrderConflictException()
                     if (draft.target == OrderTarget.BOOKMARKS) repository.reorderBookmarks(draft.baseOrder, draft.orderedIds)
                     else repository.reorderTags(draft.baseOrder, draft.orderedIds)
+                    if (draft.inline) {
+                        val sorting = container.sortPreferences.state.value.copy(bookmarks = BookmarkSortField.MANUAL)
+                        container.sortPreferences.update(sorting)
+                        mutableState.update { it.copy(sorting = sorting) }
+                    }
                 }
                 publishReorder(null)
                 notify("手动顺序已保存")
             } catch (error: Exception) {
                 rethrowCancellation(error)
                 if (error is OrderConflictException) { publishReorder(null); notify(error.message.orEmpty()) }
-                else publishReorder(draft.copy(error = "顺序保存失败，请检查剩余空间后重试"))
+                else if (draft.inline) {
+                    publishReorder(null)
+                    notify("顺序保存失败，已恢复原顺序。请检查剩余空间后重试")
+                } else publishReorder(draft.copy(error = "顺序保存失败，请检查剩余空间后重试"))
             }
         }
     }
@@ -281,7 +318,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
 
     private fun publishReorder(draft: ReorderUiState?) {
         REORDER_KEYS.forEach { savedState.remove<Any?>(it) }
-        if (draft != null) {
+        // An active finger gesture cannot be resumed after process recreation.
+        if (draft != null && !draft.inline) {
             savedState["order.target"] = draft.target.name
             savedState["order.base"] = ArrayList(draft.baseOrder)
             savedState["order.ids"] = ArrayList(draft.orderedIds)

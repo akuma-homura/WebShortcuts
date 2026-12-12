@@ -99,6 +99,7 @@ data class SortActions(
     val move: (String, Int) -> Unit = { _, _ -> },
     val save: () -> Unit = {},
     val cancel: () -> Unit = {},
+    val beginDrag: (List<String>) -> Boolean = { false },
 )
 
 @Composable

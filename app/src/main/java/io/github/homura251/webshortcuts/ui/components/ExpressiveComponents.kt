@@ -169,6 +169,7 @@ fun InteractiveTonalCard(
     enabled: Boolean = true,
     compact: Boolean = false,
     accentTint: Color? = null,
+    dragging: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -192,17 +193,17 @@ fun InteractiveTonalCard(
         surfaces.card
     }
     val container by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else restingContainer,
+        targetValue = if (selected || dragging) scheme.secondaryContainer else restingContainer,
         animationSpec = motion.fastEffectsSpec(),
         label = "card_container",
     )
     val foreground by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+        targetValue = if (selected || dragging) scheme.onSecondaryContainer else scheme.onSurface,
         animationSpec = motion.fastEffectsSpec(),
         label = "card_content",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = if (surfaces.isDark) 0.28f else 0.40f),
+        targetValue = if (selected || dragging) scheme.primary else scheme.outlineVariant.copy(alpha = if (surfaces.isDark) 0.28f else 0.40f),
         animationSpec = motion.fastEffectsSpec(),
         label = "card_border",
     )
@@ -228,7 +229,7 @@ fun InteractiveTonalCard(
         shape = shape,
         color = container,
         contentColor = foreground,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        border = BorderStroke(if (selected || dragging) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(
             modifier = Modifier.padding(if (compact) AppSpacing.compactCard else AppSpacing.content),

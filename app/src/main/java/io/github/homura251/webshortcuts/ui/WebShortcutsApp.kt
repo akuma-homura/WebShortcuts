@@ -106,6 +106,9 @@ fun WebShortcutsApp(
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
     }
     BackHandler(state.selectionMode && state.tagEditor == null) { tagActions.cancelSelection() }
+    BackHandler(state.reorder?.inline == true) {
+        if (state.reorder?.saving != true) sortActions.cancel()
+    }
     var deleteTarget by remember { mutableStateOf<BookmarkItem?>(null) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val autoCount = state.bookmarks.count { !it.isLocal && it.selectedIconSource == IconSourceMode.AUTO }
@@ -245,6 +248,7 @@ fun WebShortcutsApp(
                 onDelete = { deleteTarget = it },
                 onClearRefreshSummary = onClearRefreshSummary,
                 tagActions = tagActions,
+                sortActions = sortActions,
                 onShowTagFilter = { showTagFilter = true },
                 onShowSorting = { sortQuery = ""; showSorting = OrderTarget.BOOKMARKS.name },
             )
@@ -304,7 +308,7 @@ fun WebShortcutsApp(
     showSorting?.let { target ->
         SortingSheet(state, OrderTarget.valueOf(target), sortQuery, { showSorting = null }, sortActions)
     }
-    if (state.reorder != null) ReorderDialog(state, sortActions, iconResolver)
+    if (state.reorder != null && !state.reorder.inline) ReorderDialog(state, sortActions, iconResolver)
     deleteTarget?.let { bookmark ->
         ExpressiveAlertDialog(
             onDismissRequest = { deleteTarget = null },

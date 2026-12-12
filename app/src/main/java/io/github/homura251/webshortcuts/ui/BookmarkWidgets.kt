@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
@@ -167,12 +168,15 @@ internal fun BookmarkCard(
     selectedTags: Set<String> = emptySet(),
     onTagClick: (String) -> Unit = {},
     onEditTags: () -> Unit = {},
-    onLongClick: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     selected: Boolean = false,
     onSelect: () -> Unit = {},
     interactionBlocked: Boolean = false,
     browserName: String? = null,
+    modifier: Modifier = Modifier,
+    dragging: Boolean = false,
+    dragState: BookmarkDragState? = null,
 ) {
     val bitmap by rememberBookmarkIcon(bookmark, iconResolver)
     val accent by rememberIconAccent(bitmap)
@@ -182,10 +186,12 @@ internal fun BookmarkCard(
     val hasContextualStatus = bookmark.isLocal || explicitBrowser || refreshing || refreshMessage != null
 
     val actions: @Composable () -> Unit = {
-        if (selectionMode) {
-            Checkbox(selected, onCheckedChange = { if (!interactionBlocked) onSelect() }, enabled = !interactionBlocked)
-        } else {
-            BookmarkActions(bookmark, refreshing, onOpen, onPin, onEdit, onRefresh, onUpdateShortcut, onDelete, onEditTags, !interactionBlocked)
+        Box(Modifier.excludeFromBookmarkDrag(dragState, "${bookmark.id}:actions")) {
+            if (selectionMode) {
+                Checkbox(selected, onCheckedChange = { if (!interactionBlocked) onSelect() }, enabled = !interactionBlocked)
+            } else {
+                BookmarkActions(bookmark, refreshing, onOpen, onPin, onEdit, onRefresh, onUpdateShortcut, onDelete, onEditTags, onSelect, !interactionBlocked)
+            }
         }
     }
 
@@ -250,13 +256,14 @@ internal fun BookmarkCard(
 
     InteractiveTonalCard(
         onClick = { if (selectionMode) onSelect() else onOpen() },
-        modifier = Modifier.fillMaxWidth().testTag("bookmark_card_${bookmark.id}"),
+        modifier = modifier.fillMaxWidth().testTag("bookmark_card_${bookmark.id}"),
         selected = selected,
+        dragging = dragging,
         enabled = !interactionBlocked,
         compact = compact,
         accentTint = accent,
         onLongClick = onLongClick,
-        onLongClickLabel = stringResource(R.string.select_bookmark),
+        onLongClickLabel = if (onLongClick != null) stringResource(R.string.select_bookmark) else null,
     ) {
         if (compact) {
             Column(
@@ -278,14 +285,16 @@ internal fun BookmarkCard(
             }
         }
         if (tags.isNotEmpty()) {
-            BookmarkTagRow(
-                tags = tags,
-                selected = selectedTags,
-                onClick = { if (selectionMode) onSelect() else onTagClick(it) },
-                enabled = !interactionBlocked,
-                onMoreClick = onSelect.takeIf { selectionMode },
-                onCardSurface = true,
-            )
+            Box(Modifier.excludeFromBookmarkDrag(dragState, "${bookmark.id}:tags")) {
+                BookmarkTagRow(
+                    tags = tags,
+                    selected = selectedTags,
+                    onClick = { if (selectionMode) onSelect() else onTagClick(it) },
+                    enabled = !interactionBlocked,
+                    onMoreClick = onSelect.takeIf { selectionMode },
+                    onCardSurface = true,
+                )
+            }
         }
     }
 }
@@ -301,11 +310,12 @@ private fun BookmarkActions(
     onUpdateShortcut: () -> Unit,
     onDelete: () -> Unit,
     onEditTags: () -> Unit,
+    onSelect: () -> Unit,
     enabled: Boolean,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        ExpressiveIconButton(onClick = { expanded = true }, enabled = enabled) {
+        ExpressiveIconButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.testTag("bookmark_menu_${bookmark.id}")) {
             Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.site_options, bookmark.title))
         }
         DropdownMenu(
@@ -319,6 +329,12 @@ private fun BookmarkActions(
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             BookmarkMenuItem(R.string.edit_bookmark, Icons.Default.Edit) { expanded = false; onEdit() }
             BookmarkMenuItem(R.string.bookmark_tags, Icons.AutoMirrored.Filled.Label) { expanded = false; onEditTags() }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.select_bookmark)) },
+                leadingIcon = { Icon(Icons.Default.CheckBox, contentDescription = null) },
+                onClick = { expanded = false; onSelect() },
+                modifier = Modifier.testTag("select_bookmark_${bookmark.id}"),
+            )
             if (!bookmark.isLocal && bookmark.selectedIconSource == IconSourceMode.AUTO) {
                 BookmarkMenuItem(R.string.refresh_icon, Icons.Default.Refresh, enabled = !refreshing) { expanded = false; onRefresh() }
             }

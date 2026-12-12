@@ -52,6 +52,8 @@ data class ReorderUiState(
     val saving: Boolean = false,
     val error: String? = null,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
+    val inline: Boolean = false,
+    val initialOrder: List<String> = emptyList(),
 )
 
 enum class TagEditMode { SET, ADD, REMOVE }
