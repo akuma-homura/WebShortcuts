@@ -90,6 +90,7 @@ internal fun BookmarkCollection(
     onImportLocal: () -> Unit = {},
     onSourceFilterChange: (SourceFilter) -> Unit = {},
     sortActions: SortActions = SortActions(),
+    onOpenFolder: (TagFilter) -> Unit = {},
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val filtered = remember(state.bookmarks, state.tags, state.query, state.tagFilter, state.sorting, state.sourceFilter, locale) {
@@ -116,13 +117,13 @@ internal fun BookmarkCollection(
         }
     }
     val displayedIds = remember(displayed) { displayed.map { it.id } }
-    val canDrag = displayed.size >= 2 && !state.loading && state.error == null &&
-        !state.selectionMode && !state.transferBusy && !state.tagSaving && !state.importingLocal &&
-        state.editor == null && state.tagEditor == null && state.reorder == null
+    val canDrag = displayed.size >= 2 && state.canNavigate
     val gridState = rememberLazyGridState()
     val drag = rememberBookmarkDragState(gridState, displayedIds, canDrag, inlineOrder, sortActions)
-    val selectedFolder = state.tagFilter.ids.singleOrNull()?.let { id -> state.tags.firstOrNull { it.id == id } }
-    val scopedSearch = selectedFolder != null && (state.query.isNotBlank() || state.sourceFilter != SourceFilter.ALL)
+    val ungrouped = state.inFolder && state.tagFilter.untagged
+    val folderName = if (ungrouped) stringResource(R.string.folder_ungrouped)
+        else state.tagFilter.ids.singleOrNull()?.let { id -> state.tags.firstOrNull { it.id == id }?.name }
+    val scopedSearch = folderName != null && (state.query.isNotBlank() || state.sourceFilter != SourceFilter.ALL)
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
@@ -133,9 +134,9 @@ internal fun BookmarkCollection(
             .fillMaxSize()
             .testTag("bookmark_collection")
             .bookmarkDragGestures(drag),
-        contentPadding = PaddingValues(start = AppSpacing.page, end = AppSpacing.page, top = 4.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = AppSpacing.page, end = AppSpacing.page, top = AppSpacing.micro, bottom = AppSpacing.content),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.related),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.related),
     ) {
         if (state.error != null) {
             item(key = "load_error", span = { GridItemSpan(maxLineSpan) }) {
@@ -161,10 +162,10 @@ internal fun BookmarkCollection(
                 }
             }
             state.bookmarks.isEmpty() && state.error == null -> item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                if (selectedFolder == null) EmptyBookmarks(onAdd, onImportLocal)
+                if (folderName == null) EmptyBookmarks(onAdd, onImportLocal)
                 else Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.related)) {
-                    AppEmptyFolder(selectedFolder.name)
-                    ExpressiveTonalButton(onClick = onAdd, enabled = !state.transferBusy) {
+                    AppEmptyFolder(folderName, ungrouped)
+                    ExpressiveTonalButton(onClick = onAdd, enabled = state.canNavigate) {
                         Text(stringResource(R.string.add_first_site))
                     }
                 }
@@ -184,13 +185,15 @@ internal fun BookmarkCollection(
                                 enabled = !state.selectionMode && state.reorder == null,
                             )
                         }
-                        ExpressiveTonalIconButton(
-                            onClick = onShowTagFilter,
-                            enabled = !state.selectionMode && state.reorder == null,
-                            highlighted = state.tagFilter.active,
-                            modifier = Modifier.size(52.dp).testTag("open_tag_filter"),
-                        ) {
-                            Icon(AppSymbols.Label, stringResource(R.string.filter_tags))
+                        if (!state.inFolder) {
+                            ExpressiveTonalIconButton(
+                                onClick = onShowTagFilter,
+                                enabled = !state.selectionMode && state.reorder == null,
+                                highlighted = state.tagFilter.active,
+                                modifier = Modifier.size(52.dp).testTag("open_tag_filter"),
+                            ) {
+                                Icon(AppSymbols.Label, stringResource(R.string.filter_tags))
+                            }
                         }
                     }
                 }
@@ -275,7 +278,7 @@ internal fun BookmarkCollection(
                         )
                     }
                 }
-                if (state.tagFilter.active) {
+                if (!state.inFolder && state.tagFilter.active) {
                     item(key = "tag_filters", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -349,9 +352,9 @@ internal fun BookmarkCollection(
                         RefreshFeedback(state, onClearRefreshSummary)
                     }
                 }
-                if (filtered.isEmpty() && selectedFolder != null && !scopedSearch) {
+                if (filtered.isEmpty() && folderName != null && !scopedSearch) {
                     item(key = "empty_folder", span = { GridItemSpan(maxLineSpan) }) {
-                        AppEmptyFolder(selectedFolder.name)
+                        AppEmptyFolder(folderName, ungrouped)
                     }
                 } else if (filtered.isEmpty()) {
                     item(key = "no_results", span = { GridItemSpan(maxLineSpan) }) {
@@ -385,7 +388,7 @@ internal fun BookmarkCollection(
                                     onClick = {
                                         onQueryChange("")
                                         onSourceFilterChange(SourceFilter.ALL)
-                                        if (!scopedSearch) tagActions.filter(TagFilter())
+                                        if (!state.inFolder && !scopedSearch) tagActions.filter(TagFilter())
                                     },
                                     enabled = !state.selectionMode,
                                     modifier = Modifier.padding(top = 4.dp),
@@ -422,9 +425,13 @@ internal fun BookmarkCollection(
                         onUpdateShortcut = { onUpdateShortcut(bookmark) },
                         onDelete = { onDelete(bookmark) },
                         compact = columns > 1,
-                        tags = orderedTags.filter { it.id in bookmark.tagIds },
+                        tags = orderedTags.filter {
+                            it.id in bookmark.tagIds && (!state.inFolder || it.id !in state.tagFilter.ids)
+                        },
                         selectedTags = state.tagFilter.ids,
-                        onTagClick = tagActions.toggleFilter,
+                        onTagClick = { id ->
+                            if (state.inFolder) onOpenFolder(TagFilter(setOf(id))) else tagActions.toggleFilter(id)
+                        },
                         onEditTags = { tagActions.edit(bookmark) },
                         onLongClick = if (state.selectionMode) ({ tagActions.select(bookmark) }) else null,
                         selectionMode = state.selectionMode,

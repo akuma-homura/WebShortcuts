@@ -81,6 +81,10 @@ class MainActivity : ComponentActivity() {
                 WebShortcutsApp(
                     state = state, iconResolver = container.iconResolver, snackbarHostState = snackbar,
                     onQueryChange = viewModel::setQuery, onAdd = { viewModel.add() }, onEdit = viewModel::edit,
+                    onPageChange = viewModel::setPage,
+                    onOpenFolder = viewModel::openFolder,
+                    onFolderQueryChange = viewModel::setFolderQuery,
+                    onNavigateBack = viewModel::navigateBack,
                     onOpen = { bookmark ->
                         val result = BookmarkWindows.open(this, bookmark)
                         if (!result.opened) viewModel.notify(result.message ?: "暂时无法打开此快捷方式")

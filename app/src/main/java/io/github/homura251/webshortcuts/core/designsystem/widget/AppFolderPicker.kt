@@ -90,10 +90,10 @@ internal fun AppFolderDestination(
 }
 
 @Composable
-internal fun AppEmptyFolder(name: String) {
+internal fun AppEmptyFolder(name: String, ungrouped: Boolean = false) {
     ExpressiveNoticeCard(
         title = stringResource(R.string.folder_empty, name),
-        message = stringResource(R.string.folder_empty_hint),
+        message = stringResource(if (ungrouped) R.string.folder_ungrouped_empty_hint else R.string.folder_empty_hint),
         icon = AppSymbols.Folder,
         emphasis = TonalEmphasis.SECONDARY,
         modifier = Modifier.testTag("empty_folder"),

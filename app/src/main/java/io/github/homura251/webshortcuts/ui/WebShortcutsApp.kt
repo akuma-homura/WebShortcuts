@@ -7,48 +7,44 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import io.github.homura251.webshortcuts.R
-import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderButton
-import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppCreateFolderDialog
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryActions
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryBar
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryScaffold
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryTopBar
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
+import io.github.homura251.webshortcuts.core.designsystem.widget.rememberLibraryScrollBehavior
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
+import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.icons.CropRect
 import io.github.homura251.webshortcuts.icons.IconResolver
 import io.github.homura251.webshortcuts.ui.components.ExpressiveAlertDialog
-import io.github.homura251.webshortcuts.ui.components.ExpressiveExtendedFab
-import io.github.homura251.webshortcuts.ui.components.ExpressiveIconButton
 import io.github.homura251.webshortcuts.ui.components.ExpressiveTextButton
-import io.github.homura251.webshortcuts.ui.components.ExpressiveTonalIconButton
-import io.github.homura251.webshortcuts.ui.theme.AppTheme
 import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,178 +81,196 @@ fun WebShortcutsApp(
     onBrowserChange: (String?) -> Unit = {},
     onImportLocal: () -> Unit = {},
     onSourceFilterChange: (SourceFilter) -> Unit = {},
+    onPageChange: (HomePage) -> Unit = {},
+    onOpenFolder: (TagFilter) -> Unit = {},
+    onFolderQueryChange: (String) -> Unit = {},
+    onNavigateBack: () -> Unit = {},
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     var showTagFilter by rememberSaveable { mutableStateOf(false) }
-    var showFolders by rememberSaveable { mutableStateOf(false) }
     var showTagManager by rememberSaveable { mutableStateOf(false) }
+    var showCreateFolder by rememberSaveable { mutableStateOf(false) }
+    var pendingCreatedFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var showSorting by rememberSaveable { mutableStateOf<String?>(null) }
     var sortQuery by rememberSaveable { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<BookmarkItem?>(null) }
     val locale = LocalConfiguration.current.locales[0]
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val pageStates = rememberSaveableStateHolder()
+    var savedDetailKey by rememberSaveable { mutableStateOf<String?>(null) }
     val orderedTags = remember(state.bookmarks, state.tags, state.sorting, locale) {
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
     }
-    val selectedFolder = state.tagFilter.ids.singleOrNull()?.let { id -> state.tags.firstOrNull { it.id == id } }
-    val canChooseFolder = !state.loading && state.error == null && !state.selectionMode &&
-        !state.transferBusy && !state.tagSaving && state.reorder == null && !state.importingLocal
+    val selectedFolder = state.folder?.ids?.singleOrNull()?.let { id -> state.tags.firstOrNull { it.id == id } }
+    val contentKey = when {
+        state.loading -> "loading"
+        state.page == HomePage.BOOKMARKS -> "bookmarks"
+        state.folderIndex -> "folders"
+        state.folder?.untagged == true -> "folder:ungrouped"
+        else -> "folder:id:${selectedFolder?.id}"
+    }
+    val scrollBehavior = key(contentKey) { rememberLibraryScrollBehavior(state.selectionMode, state.folderIndex) }
+    LaunchedEffect(contentKey, state.inFolder) {
+        if (!state.loading && state.inFolder && savedDetailKey != contentKey) {
+            savedDetailKey?.let(pageStates::removeState)
+            savedDetailKey = contentKey
+        }
+    }
+    val navigationEnabled = state.canNavigate && !showAppearance && !showAbout && !showTagFilter &&
+        !showTagManager && !showCreateFolder && showSorting == null && deleteTarget == null
+    val autoCount = state.bookmarks.count { !it.isLocal && it.selectedIconSource == IconSourceMode.AUTO }
+    val canRefresh = !state.loading && state.error == null && autoCount > 0 && !state.refreshing &&
+        !state.transferBusy && !state.selectionMode && state.reorder == null && !state.importingLocal
+
+    fun navigate(action: () -> Unit) {
+        if (!navigationEnabled) return
+        focusManager.clearFocus()
+        keyboard?.hide()
+        action()
+    }
+    fun createFolder() {
+        if (!navigationEnabled) return
+        focusManager.clearFocus()
+        keyboard?.hide()
+        tagActions.catalogNameChange("")
+        pendingCreatedFolder = null
+        showCreateFolder = true
+    }
+    fun manageFolders() {
+        if (!navigationEnabled) return
+        focusManager.clearFocus()
+        keyboard?.hide()
+        tagActions.catalogNameChange("")
+        showTagManager = true
+    }
+
+    // Consume Back while an operation owns this page. Selection, reordering and dialogs
+    // register their own handlers; a busy operation must not accidentally finish the Activity.
+    BackHandler(state.page == HomePage.FOLDERS && state.error == null) { navigate(onNavigateBack) }
     BackHandler(state.selectionMode && state.tagEditor == null) { tagActions.cancelSelection() }
     BackHandler(state.reorder?.inline == true) {
         if (state.reorder?.saving != true) sortActions.cancel()
     }
-    var deleteTarget by remember { mutableStateOf<BookmarkItem?>(null) }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-    val autoCount = state.bookmarks.count { !it.isLocal && it.selectedIconSource == IconSourceMode.AUTO }
-    val surfaces = AppTheme.surfaces
+    // The repository publishes the new folder before dismissing its editor. Wait for both
+    // the catalog and successful completion so a failed save never loses the user's input.
+    LaunchedEffect(pendingCreatedFolder, state.tags, state.canNavigate, state.folderIndex, state.newTagName, state.tagError) {
+        val pending = pendingCreatedFolder ?: return@LaunchedEffect
+        if (state.tagSaving) return@LaunchedEffect
+        if (state.tagError != null) {
+            pendingCreatedFolder = null
+        } else if (state.folderIndex && state.canNavigate && state.newTagName.isEmpty()) {
+            state.tags.firstOrNull { LibraryTags.key(it.name) == LibraryTags.key(pending.trim()) }?.let {
+                pendingCreatedFolder = null
+                showCreateFolder = false
+                focusManager.clearFocus()
+                keyboard?.hide()
+                onOpenFolder(TagFilter(setOf(it.id)))
+            }
+        }
+    }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("home_screen")
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = surfaces.canvas,
+    val title = when {
+        state.inFolder -> selectedFolder?.name ?: stringResource(R.string.folder_ungrouped)
+        state.folderIndex -> stringResource(R.string.folders_title)
+        else -> stringResource(R.string.library_bookmarks_title)
+    }
+    val scopeCount = if (state.inFolder) state.bookmarks.count {
+        if (state.folder?.untagged == true) it.tagIds.isEmpty()
+        else it.tagIds.containsAll(state.folder?.ids.orEmpty())
+    } else state.bookmarks.size
+    AppLibraryScaffold(
+        scrollBehavior = scrollBehavior,
+        snackbarHostState = snackbarHostState,
         topBar = {
-            TopAppBar(
-                title = {
-                    if (state.selectionMode) {
-                        Text(
-                            text = stringResource(R.string.selected_bookmark_count, state.selectedIds.size),
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else {
-                        AppFolderButton(
-                            selectedName = selectedFolder?.name,
-                            ungrouped = state.tagFilter.untagged,
-                            selectedCount = state.tagFilter.ids.size,
-                            enabled = canChooseFolder,
-                            onClick = { showFolders = true },
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (state.selectionMode) {
-                        ExpressiveTonalIconButton(onClick = tagActions.cancelSelection, enabled = !state.tagSaving) {
-                            Icon(AppSymbols.Close, stringResource(R.string.cancel_selection))
-                        }
-                    }
-                },
+            AppLibraryTopBar(
+                title = title,
+                subtitle = if (state.folderIndex) null else stringResource(R.string.tag_bookmark_count, scopeCount),
+                onBack = if (state.inFolder) ({ navigate(onNavigateBack) }) else null,
+                selectionCount = if (state.selectionMode) state.selectedIds.size else null,
+                onCancelSelection = tagActions.cancelSelection,
+                enabled = if (state.selectionMode) !state.tagSaving else navigationEnabled,
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = surfaces.canvas,
-                    scrolledContainerColor = surfaces.scrolledBar,
-                ),
                 actions = {
-                    if (state.selectionMode) {
-                        ExpressiveTextButton(
-                            onClick = tagActions.selectAll,
-                            enabled = !state.tagSaving,
-                            modifier = Modifier.testTag("select_all_bookmarks"),
-                        ) {
-                            Text(stringResource(R.string.select_all))
-                        }
-                    } else {
-                        ExpressiveIconButton(
-                            onClick = onImportLocal,
-                            enabled = !state.transferBusy && !state.importingLocal,
-                            modifier = Modifier.testTag("import_local_page"),
-                        ) {
-                            Icon(AppSymbols.Description, stringResource(R.string.import_local_page))
-                        }
-                        ExpressiveIconButton(
-                            onClick = { showAppearance = true },
-                            enabled = !state.transferBusy,
-                            modifier = Modifier.testTag("open_appearance"),
-                        ) {
-                            Icon(AppSymbols.Palette, contentDescription = stringResource(R.string.appearance_title))
-                        }
-                        Box {
-                            ExpressiveIconButton(onClick = { menuExpanded = true }) {
-                                Icon(AppSymbols.MoreVert, contentDescription = stringResource(R.string.more_options))
-                            }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
-                                shape = MaterialTheme.shapes.large,
-                                containerColor = surfaces.elevated,
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(if (state.refreshing) R.string.refreshing_all else R.string.refresh_all)) },
-                                    leadingIcon = { Icon(AppSymbols.Refresh, contentDescription = null) },
-                                    enabled = autoCount > 0 && !state.refreshing && !state.transferBusy && state.reorder == null,
-                                    onClick = { menuExpanded = false; onRefreshAll() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.transfer_title)) },
-                                    leadingIcon = { Icon(AppSymbols.ImportExport, contentDescription = null) },
-                                    enabled = !state.loading && state.error == null && !state.transferBusy && !state.tagSaving && state.reorder == null,
-                                    onClick = { menuExpanded = false; onOpenTransfer() },
-                                    modifier = Modifier.testTag("open_transfer"),
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.manage_tags)) },
-                                    leadingIcon = { Icon(AppSymbols.Label, null) },
-                                    enabled = !state.transferBusy && !state.tagSaving,
-                                    onClick = { menuExpanded = false; showTagManager = true },
-                                    modifier = Modifier.testTag("manage_tags"),
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.about_menu)) },
-                                    leadingIcon = { Icon(AppSymbols.Info, contentDescription = null) },
-                                    onClick = { menuExpanded = false; showAbout = true },
-                                )
-                            }
-                        }
-                    }
+                    AppLibraryActions(
+                        selecting = state.selectionMode,
+                        selectAllEnabled = !state.tagSaving,
+                        refreshing = state.refreshing,
+                        canRefresh = canRefresh,
+                        canImportLocal = state.canNavigate,
+                        canOpenAppearance = state.canNavigate,
+                        canTransfer = state.canNavigate,
+                        canManage = navigationEnabled,
+                        onSelectAll = tagActions.selectAll,
+                        onImportLocal = onImportLocal,
+                        onOpenAppearance = { showAppearance = true },
+                        onRefreshAll = onRefreshAll,
+                        onOpenTransfer = onOpenTransfer,
+                        onManage = ::manageFolders,
+                        onAbout = { showAbout = true },
+                    )
                 },
             )
         },
-        floatingActionButton = {
-            ExpressiveExtendedFab(
-                text = stringResource(R.string.add_site),
-                icon = AppSymbols.Add,
-                onClick = { if (!state.transferBusy) onAdd() },
-                visible = !state.loading && state.error == null && state.bookmarks.isNotEmpty() && !state.selectionMode && state.reorder == null,
+        bottomBar = {
+            AppLibraryBar(
+                foldersSelected = state.page == HomePage.FOLDERS,
+                enabled = navigationEnabled,
+                onBookmarks = { navigate { onPageChange(HomePage.BOOKMARKS) } },
+                onFolders = { navigate { onPageChange(HomePage.FOLDERS) } },
+                onAdd = if (state.folderIndex) ::createFolder else ({ navigate(onAdd) }),
+                addFolder = state.folderIndex,
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.refreshing,
-            onRefresh = {
-                if (!state.loading && state.error == null && autoCount > 0 && !state.transferBusy && !state.selectionMode && state.reorder == null) {
-                    onRefreshAll()
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .consumeWindowInsets(padding),
+        Box(
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
             contentAlignment = Alignment.TopCenter,
         ) {
-            BookmarkCollection(
-                state = state,
-                iconResolver = iconResolver,
-                layoutMode = appearance.layoutMode,
-                onQueryChange = onQueryChange,
-                onAdd = onAdd,
-                onImportLocal = onImportLocal,
-                onSourceFilterChange = onSourceFilterChange,
-                onLayoutChange = { onAppearanceChange(appearance.copy(layoutMode = it)) },
-                onOpen = onOpen,
-                onPin = onPin,
-                onEdit = onEdit,
-                onRefresh = onRefresh,
-                onUpdateShortcut = onUpdateShortcut,
-                onDelete = { deleteTarget = it },
-                onClearRefreshSummary = onClearRefreshSummary,
-                tagActions = tagActions,
-                sortActions = sortActions,
-                onShowTagFilter = { showTagFilter = true },
-                onShowSorting = { sortQuery = ""; showSorting = OrderTarget.BOOKMARKS.name },
-            )
+            pageStates.SaveableStateProvider(contentKey) {
+                if (state.folderIndex) {
+                    FolderPage(
+                        state = state,
+                        orderedTags = orderedTags,
+                        onFolderQueryChange = onFolderQueryChange,
+                        onOpenFolder = { filter -> navigate { onOpenFolder(filter) } },
+                        onManage = ::manageFolders,
+                        onCreate = ::createFolder,
+                        onShowSorting = { sortQuery = it; showSorting = OrderTarget.TAGS.name },
+                    )
+                } else {
+                    PullToRefreshBox(
+                        isRefreshing = state.refreshing,
+                        onRefresh = { if (canRefresh) onRefreshAll() },
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        BookmarkCollection(
+                            state = state,
+                            iconResolver = iconResolver,
+                            layoutMode = appearance.layoutMode,
+                            onQueryChange = onQueryChange,
+                            onAdd = onAdd,
+                            onImportLocal = onImportLocal,
+                            onSourceFilterChange = onSourceFilterChange,
+                            onLayoutChange = { onAppearanceChange(appearance.copy(layoutMode = it)) },
+                            onOpen = onOpen,
+                            onPin = onPin,
+                            onEdit = onEdit,
+                            onRefresh = onRefresh,
+                            onUpdateShortcut = onUpdateShortcut,
+                            onDelete = { deleteTarget = it },
+                            onClearRefreshSummary = onClearRefreshSummary,
+                            tagActions = tagActions,
+                            sortActions = sortActions,
+                            onShowTagFilter = { showTagFilter = true },
+                            onShowSorting = { sortQuery = ""; showSorting = OrderTarget.BOOKMARKS.name },
+                            onOpenFolder = { filter -> navigate { onOpenFolder(filter) } },
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -286,30 +300,28 @@ fun WebShortcutsApp(
     if (showTagFilter && !state.selectionMode) TagPanel(stringResource(R.string.filter_tags), { showTagFilter = false }) {
         TagFilterContent(state, tagActions.filter)
     }
-    if (showFolders && canChooseFolder) {
-        fun switchFolder(filter: TagFilter) {
-            tagActions.filter(filter)
-            showFolders = false
-        }
-        AppFolderPicker(
-            title = stringResource(R.string.folders_title),
-            folders = orderedTags,
-            selectedName = selectedFolder?.name,
-            counts = remember(state.bookmarks) { LibraryOrdering.tagCounts(state.bookmarks) },
-            totalCount = state.bookmarks.size,
-            ungroupedCount = state.bookmarks.count { it.tagIds.isEmpty() },
-            ungroupedSelected = state.tagFilter.untagged,
-            multipleSelected = state.tagFilter.ids.size > 1,
-            onSelect = { name ->
-                if (name == null) switchFolder(TagFilter())
-                else orderedTags.firstOrNull { it.name == name }?.let { switchFolder(TagFilter(setOf(it.id))) }
+    if (showCreateFolder && state.folderIndex && !state.loading && state.error == null) {
+        AppCreateFolderDialog(
+            name = state.newTagName,
+            onNameChange = tagActions.catalogNameChange,
+            error = state.tagError,
+            busy = state.tagSaving || state.transferBusy,
+            onConfirm = {
+                if (state.canNavigate && state.folderIndex && state.newTagName.isNotBlank()) {
+                    pendingCreatedFolder = state.newTagName
+                    tagActions.create(state.newTagName)
+                }
             },
-            onUngrouped = { switchFolder(TagFilter(untagged = true)) },
-            onManage = { showFolders = false; showTagManager = true },
-            onDismiss = { showFolders = false },
+            onDismiss = {
+                if (!state.tagSaving) {
+                    tagActions.catalogNameChange("")
+                    pendingCreatedFolder = null
+                    showCreateFolder = false
+                }
+            },
         )
     }
-    if (showTagManager) TagPanel(stringResource(R.string.manage_tags), {
+    if (showTagManager) TagPanel(stringResource(R.string.folder_manage_title), {
         if (!state.tagSaving) { tagActions.catalogNameChange(""); showTagManager = false }
     }, !state.tagSaving) {
         TagManagerContent(

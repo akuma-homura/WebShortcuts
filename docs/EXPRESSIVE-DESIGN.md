@@ -4,7 +4,7 @@
 
 ## 1. 官方实现与版本
 
-采用稳定版 `androidx.compose.material3:material3:1.5.0` 官方 Compose 实现，启用 `MaterialExpressiveTheme`、`MotionScheme.expressive()`、`MaterialShapes`、`ButtonGroup`、`ToggleButton`、`SegmentedListItem`、`ContainedLoadingIndicator`、`LinearWavyProgressIndicator`、`IconButtonDefaults.shapes()` 与 `MediumExtendedFloatingActionButton`。实验性注解集中收敛在组件层内部，不向业务页面扩散。全应用使用 `AppSymbols` 中的官方 Material Symbols Rounded 矢量路径，移除 `material-icons-extended` 依赖；来源及 Apache 2.0 许可随 APK 的 `assets/licenses/material-symbols.txt` 分发。
+采用稳定版 `androidx.compose.material3:material3:1.5.0` 官方 Compose 实现，启用 `MaterialExpressiveTheme`、`MotionScheme.expressive()`、`MaterialShapes`、`ButtonGroup`、`ToggleButton`、`SegmentedListItem`、`ContainedLoadingIndicator`、`LinearWavyProgressIndicator`、`IconButtonDefaults.shapes()`、`HorizontalFloatingToolbar`、`LargeFlexibleTopAppBar` 与 `MediumExtendedFloatingActionButton`。实验性注解集中收敛在组件层内部，不向业务页面扩散。全应用使用 `AppSymbols` 中的官方 Material Symbols Rounded 矢量路径，移除 `material-icons-extended` 依赖；来源及 Apache 2.0 许可随 APK 的 `assets/licenses/material-symbols.txt` 分发。
 
 ## 2. 统一基础主题与表面层级（`Theme.kt`）
 
@@ -33,7 +33,9 @@
 | 搜索与表单输入 | `ExpressiveSearchBar`、`ExpressiveTextField` | 统一胶囊搜索框焦点边框过渡与圆角内衬输入框 |
 | 弹窗、底部面板与主题徽章 | `ExpressiveModalSheet`、`SheetHeader`、`ExpressiveHeroEmblem`、`ExpressiveAlertDialog` | 底部面板统一 `canvas` 底色与胶囊拖拽条；徽章采用官方 `MaterialShapes.Cookie9Sided` |
 | 真实任务加载与进度反馈 | `ExpressiveLoading`、`ExpressiveProgressBar` | 封装 `ContainedLoadingIndicator` 与 `LinearWavyProgressIndicator`，仅在任务执行期间启用 |
-| 首页文件夹、导入目标、空目录 | `AppFolderButton`、`AppFolderPicker`、`AppFolderDestination`、`AppEmptyFolder` | 业务仅传入名称、目录、选择与回调；选择器可搜索、访问空目录、按需暂存新名称，列表惰性渲染至 2000 项 |
+| 收藏/文件夹顶级导航与标题 | `AppLibraryBar`、`AppLibraryTopBar`、`AppLibraryScaffold`、`AppLibraryActions` | 底部 `HorizontalFloatingToolbar` 胶囊和独立新增按钮预留布局空间；页签有 Tab/selected 语义；紧凑高度与大字体自动适配标题；业务只传语义与回调 |
+| 独立文件夹目录与创建 | `AppFolderIndex`、`AppCreateFolderDialog` | 搜索、统计、未分组、空目录、管理与排序都在完整页面；目录惰性渲染至 2000 项；列表首尾圆角遵循集中规则，创建只在明确确认后执行 |
+| 导入目标、空目录 | `AppFolderPicker`、`AppFolderDestination`、`AppEmptyFolder` | 导入选择器保持事务性弹层，搜索或暂存新名称不会创建目录；确认导入后落盘；详情空状态与无搜索结果区分 |
 | 导入主按钮、统计与辅助信息 | `AppImportButton`、`AppTransferText` | 用语义角色确定层级，不向业务暴露颜色、形状、字阶或动画参数 |
 
 ## 4. 表达性动效边界
@@ -49,4 +51,4 @@
 
 ## 5. 实施范围
 
-本轮迁移了共享字阶/形状/间距、连贯选择、列表几何、拖动效果和全应用图标，新增文件夹组件与导入语义控件。既有业务页面的剩余布局仍经兼容入口使用原共享组件；本轮未重写全部历史页面为 `feature/*`。后续新增业务应直接组合 `core/designsystem/widget`，保持同一套主题、规则和动效策略。
+本轮迁移了共享字阶/形状/间距、连贯选择、列表几何、拖动效果和全应用图标，新增独立文件夹页面、底部胶囊导航、上下文新增操作与导入语义控件。页面结构参考 Next Player 的目录与顶级导航模式，以本项目组件和主题独立实现。既有业务页面的剩余布局仍经兼容入口使用原共享组件；本轮未重写全部历史页面为 `feature/*`。后续新增业务应直接组合 `core/designsystem/widget`，保持同一套主题、规则和动效策略。

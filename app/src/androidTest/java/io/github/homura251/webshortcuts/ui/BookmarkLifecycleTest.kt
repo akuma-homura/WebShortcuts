@@ -2,6 +2,7 @@ package io.github.homura251.webshortcuts.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -55,13 +56,34 @@ class BookmarkLifecycleTest {
     private var fixtureId: String? = null
 
     @Test
+    fun folderRouteSurvivesActivityRecreationAndSystemBackStepsOutOneLevelAtATime() {
+        val viewModel = currentViewModel()
+        compose.waitUntil(timeoutMillis = 10_000) { !viewModel.state.value.loading }
+        compose.onNodeWithTag("nav_bookmarks").assertIsSelected()
+        compose.onNodeWithTag("nav_folders").performClick()
+        compose.onNodeWithTag("folder_ungrouped").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(viewModel.state.value.folder?.untagged == true) }
+
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("nav_folders").assertIsSelected()
+        compose.onNodeWithTag("folder_back").assertIsDisplayed()
+        Espresso.pressBack()
+        compose.onNodeWithTag("folder_index").assertIsDisplayed()
+        compose.onNodeWithTag("nav_folders").assertIsSelected()
+        Espresso.pressBack()
+        compose.onNodeWithTag("nav_bookmarks").assertIsSelected()
+        compose.onNodeWithTag("bookmark_collection").assertIsDisplayed()
+    }
+
+    @Test
     fun generatedBookmarkSurvivesRecreationEditsInPlaceAndDeletesFromDisk() {
         var viewModel = currentViewModel()
         compose.waitUntil(timeoutMillis = 10_000) { !viewModel.state.value.loading }
         assertNull("The repository must be readable before exercising writes", container.repository.loadError.value)
         val initialIds = container.repository.bookmarks.value.map { it.id }.toSet()
-        val addLabel = if (initialIds.isEmpty()) R.string.add_first_site else R.string.add_site
-        compose.onNodeWithText(context.getString(addLabel)).assertIsDisplayed().performClick()
+        val add = if (initialIds.isEmpty()) compose.onNodeWithText(context.getString(R.string.add_first_site))
+            else compose.onNodeWithTag("add_bookmark")
+        add.assertIsDisplayed().performClick()
         compose.waitUntil(timeoutMillis = 5_000) { viewModel.state.value.editor != null }
 
         // Choose GENERATED before entering an address: this flow never contacts either example host.
