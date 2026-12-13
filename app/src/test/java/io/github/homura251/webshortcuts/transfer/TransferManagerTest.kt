@@ -129,8 +129,11 @@ class TransferManagerTest {
         assertEquals(1, preview.newCount)
         assertEquals(1, preview.duplicateCount)
         assertEquals(1, preview.skippedCount)
+        assertEquals(1, preview.tagUpdatedCount)
         manager.commitImport(token, ImportMode.MERGE, false) {}
-        assertEquals(original, container.repository.find(original.id))
+        val retained = container.repository.find(original.id)!!
+        assertEquals(original, retained.copy(tagIds = original.tagIds, updatedAt = original.updatedAt))
+        assertEquals("example.com", container.repository.library.value.tags.single { it.id in retained.tagIds }.name)
         val added = container.repository.snapshot().first()
         assertEquals("新页面", added.title)
         assertEquals(IconSourceMode.AUTO, added.selectedIconSource)

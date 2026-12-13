@@ -55,6 +55,8 @@ class TransferViewModelTest {
         first.onImportPicked(Uri.fromFile(html()))
         await(first, TransferPhase.PREVIEW)
         first.setMode(ImportMode.REPLACE)
+        first.setAutoGroup(false)
+        await(first, TransferPhase.PREVIEW)
         val snapshot = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
         owner.clear()
         // A real process restart has no old coroutine/lease. Let the simulated owner finish
@@ -64,12 +66,68 @@ class TransferViewModelTest {
         await(restored, TransferPhase.PREVIEW)
         assertEquals(ImportMode.REPLACE, restored.state.value.mode)
         assertFalse(restored.state.value.restoreAppearance)
+        assertFalse(restored.state.value.autoGroup)
         assertEquals(1, restored.state.value.preview!!.itemCount)
+        assertEquals(0, restored.state.value.preview!!.tagCount)
         restored.commitImport()
         await(restored, TransferPhase.RESULT)
         assertEquals("Imported", application.container.repository.snapshot().single().title)
+        assertTrue(application.container.repository.library.value.tags.isEmpty())
         assertNull(snapshot.get<String>("transfer.token"))
         assertEquals(TransferPhase.RESULT.name, snapshot.get<String>("transfer.phase"))
+    }
+
+    @Test fun defaultGroupingCanBeToggledWithoutChangingTheCollectionOrCommittingAStalePreview() = runBlocking {
+        val (vm, _) = vm()
+        vm.open(); await(vm, TransferPhase.IDLE)
+        vm.onImportPicked(Uri.fromFile(html()))
+        await(vm, TransferPhase.PREVIEW)
+        assertTrue(vm.state.value.autoGroup)
+        assertEquals(listOf("example.test"), vm.state.value.preview!!.groupNames)
+        assertEquals(1, vm.state.value.preview!!.newTagCount)
+        assertTrue(application.container.repository.snapshot().isEmpty())
+
+        val mutex = application.container.mutationMutex
+        mutex.lock()
+        try {
+            vm.setAutoGroup(false)
+            assertEquals(TransferPhase.GROUPING, vm.state.value.phase)
+            vm.commitImport()
+            assertEquals(TransferPhase.GROUPING, vm.state.value.phase)
+            assertTrue(application.container.repository.snapshot().isEmpty())
+        } finally { mutex.unlock() }
+        await(vm, TransferPhase.PREVIEW)
+        assertEquals(0, vm.state.value.preview!!.tagCount)
+        assertTrue(vm.state.value.preview!!.groupNames.isEmpty())
+
+        vm.setAutoGroup(true)
+        await(vm, TransferPhase.PREVIEW)
+        assertEquals(listOf("example.test"), vm.state.value.preview!!.groupNames)
+        vm.commitImport(); await(vm, TransferPhase.RESULT)
+        val library = application.container.repository.library.value
+        assertEquals("example.test", library.tags.single().name)
+        assertEquals(setOf(library.tags.single().id), library.bookmarks.single().tagIds)
+    }
+
+    @Test fun interruptedGroupingRestoresTheNewChoiceFromThePreparedSource() = runBlocking {
+        val saved = SavedStateHandle()
+        val (first, owner) = vm(saved)
+        first.open(); await(first, TransferPhase.IDLE)
+        first.onImportPicked(Uri.fromFile(html()))
+        await(first, TransferPhase.PREVIEW)
+        // Process death after persisting the choice but before completing the new preview.
+        val snapshot = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
+        snapshot["transfer.autoGroup"] = false
+        snapshot["transfer.phase"] = TransferPhase.GROUPING.name
+        owner.clear()
+        withTimeout(5000) { application.container.transferGate.busy.first { !it } }
+        val (restored, _) = vm(snapshot)
+        await(restored, TransferPhase.PREVIEW)
+        assertFalse(restored.state.value.autoGroup)
+        assertEquals(0, restored.state.value.preview!!.tagCount)
+        restored.commitImport(); await(restored, TransferPhase.RESULT)
+        assertTrue(application.container.repository.library.value.tags.isEmpty())
+        assertTrue(application.container.repository.snapshot().single().tagIds.isEmpty())
     }
 
     @Test fun cancellingFilePickersMakesNoChangesAndClosingReleasesTheCollectionLease() = runBlocking {

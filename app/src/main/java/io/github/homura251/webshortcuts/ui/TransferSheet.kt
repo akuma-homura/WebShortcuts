@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Language
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.transfer.ImportMode
 import io.github.homura251.webshortcuts.transfer.TransferFormat
 import io.github.homura251.webshortcuts.transfer.TransferPhase
@@ -70,6 +72,7 @@ fun TransferSheet(
     onExport: (TransferFormat) -> Unit,
     onModeChange: (ImportMode) -> Unit,
     onRestoreAppearance: (Boolean) -> Unit,
+    onAutoGroup: (Boolean) -> Unit,
     onCommit: () -> Unit,
     onRetry: () -> Unit,
     onChooseDestination: () -> Unit,
@@ -84,7 +87,7 @@ fun TransferSheet(
     ) {
         TransferContent(
             state, onDismiss, onChooseImport, onExport, onModeChange, onRestoreAppearance,
-            onCommit, onRetry, onChooseDestination,
+            onCommit, onRetry, onChooseDestination, onAutoGroup,
         )
     }
 }
@@ -101,6 +104,7 @@ internal fun TransferContent(
     onCommit: () -> Unit = {},
     onRetry: () -> Unit = {},
     onChooseDestination: () -> Unit = {},
+    onAutoGroup: (Boolean) -> Unit = {},
 ) {
     var confirmReplace by rememberSaveable { mutableStateOf(false) }
     Column(
@@ -186,11 +190,32 @@ internal fun TransferContent(
                     )
                     if (state.mode == ImportMode.MERGE) SupportingText(stringResource(R.string.transfer_keep_local))
                     if (preview.format == TransferFormat.BOOKMARKS_HTML) SupportingText(stringResource(R.string.transfer_html_note))
-                    if (preview.format == TransferFormat.BACKUP_ZIP && state.mode == ImportMode.MERGE) {
-                        SupportingText(stringResource(R.string.transfer_tag_counts, preview.tagCount, preview.newTagCount, preview.tagUpdatedCount))
+                    if (state.mode == ImportMode.MERGE) {
+                        SupportingText(
+                            stringResource(
+                                if (preview.format == TransferFormat.BOOKMARKS_HTML) R.string.transfer_group_counts else R.string.transfer_tag_counts,
+                                preview.tagCount, preview.newTagCount, preview.tagUpdatedCount,
+                            ),
+                            Modifier.testTag("import_tag_counts"),
+                        )
                     }
-                    if (preview.format == TransferFormat.BACKUP_ZIP && state.mode == ImportMode.REPLACE) {
-                        SupportingText(stringResource(R.string.transfer_tag_total, preview.tagCount))
+                    if (state.mode == ImportMode.REPLACE) {
+                        SupportingText(
+                            stringResource(
+                                if (preview.format == TransferFormat.BOOKMARKS_HTML) R.string.transfer_group_total else R.string.transfer_tag_total,
+                                preview.tagCount,
+                            ),
+                            Modifier.testTag("import_tag_counts"),
+                        )
+                    }
+                    if (preview.format == TransferFormat.BOOKMARKS_HTML && preview.groupNames.isNotEmpty()) {
+                        SupportingText(
+                            stringResource(
+                                R.string.transfer_group_names,
+                                preview.groupNames.joinToString("、") + if (preview.tagCount > preview.groupNames.size) "…" else "",
+                            ),
+                            Modifier.testTag("import_group_names"),
+                        )
                     }
                     if (state.mode == ImportMode.REPLACE) {
                         SupportingText(
@@ -200,6 +225,18 @@ internal fun TransferContent(
                             )
                         )
                     }
+                }
+                if (preview.format == TransferFormat.BOOKMARKS_HTML) {
+                    ConnectedSwitchItem(
+                        index = 0,
+                        count = 1,
+                        title = stringResource(R.string.transfer_auto_group),
+                        supporting = stringResource(R.string.transfer_auto_group_detail),
+                        icon = Icons.Default.Folder,
+                        checked = state.autoGroup,
+                        onCheckedChange = onAutoGroup,
+                        modifier = Modifier.testTag("import_auto_group"),
+                    )
                 }
                 ExpressiveConnectedChoices(
                     options = listOf(
@@ -211,7 +248,12 @@ internal fun TransferContent(
                     fillWidth = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (state.mode == ImportMode.MERGE && preview.mergedTagCount > 2000) SupportingText(stringResource(R.string.transfer_tag_limit))
+                if (preview.tagCount > LibraryTags.MAX_TAGS ||
+                    (state.mode == ImportMode.MERGE && preview.mergedTagCount > LibraryTags.MAX_TAGS)) {
+                    SupportingText(stringResource(
+                        if (preview.format == TransferFormat.BOOKMARKS_HTML) R.string.transfer_group_limit else R.string.transfer_tag_limit
+                    ))
+                }
                 if (preview.hasAppearance) {
                     ConnectedSwitchItem(
                         index = 0,
@@ -224,7 +266,9 @@ internal fun TransferContent(
                     )
                 }
                 preview.warnings.forEach { SupportingText(it) }
-                if (!preview.canReplace) SupportingText(stringResource(R.string.transfer_empty_html))
+                if (preview.format == TransferFormat.BOOKMARKS_HTML && preview.itemCount == 0) {
+                    SupportingText(stringResource(R.string.transfer_empty_html))
+                }
                 if (state.mode == ImportMode.MERGE && preview.localCount + preview.newCount > 2000) SupportingText(stringResource(R.string.transfer_limit))
                 ExpressiveButton(
                     onClick = { if (state.mode == ImportMode.REPLACE) confirmReplace = true else onCommit() },
@@ -309,8 +353,8 @@ internal fun TransferContent(
 }
 
 @Composable
-private fun SupportingText(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SupportingText(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier = modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

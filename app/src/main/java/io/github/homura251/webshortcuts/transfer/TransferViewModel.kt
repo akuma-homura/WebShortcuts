@@ -34,7 +34,9 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                 val oldPhase = saved.get<String>("transfer.phase")?.let { runCatching { TransferPhase.valueOf(it) }.getOrNull() }
                 val mode = saved.get<String>("transfer.mode")?.let { runCatching { ImportMode.valueOf(it) }.getOrNull() } ?: ImportMode.MERGE
                 val restore = saved.get<Boolean>("transfer.appearance") ?: false
+                val autoGroup = saved.get<Boolean>("transfer.autoGroup") ?: true
                 mutableState.value = TransferUiState(visible = true, phase = TransferPhase.READING, mode = mode, restoreAppearance = restore,
+                    autoGroup = autoGroup,
                     progress = TransferProgress("正在恢复操作…"))
                 operation = viewModelScope.launch {
                     try {
@@ -46,8 +48,8 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                                 mutableState.update { it.copy(export = preview) }
                                 setPhase(TransferPhase.PICK_EXPORT) // Do not launch a second picker after process recreation.
                             }
-                            oldPhase == TransferPhase.PREVIEW -> {
-                                val preview = manager.restoreImport(token!!, ::progress)
+                            oldPhase in setOf(TransferPhase.PREVIEW, TransferPhase.GROUPING) -> {
+                                val preview = manager.restoreImport(token!!, autoGroup, ::progress)
                                 mutableState.update { it.copy(preview = preview) }
                                 setPhase(TransferPhase.PREVIEW)
                             }
@@ -101,9 +103,10 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
             try {
                 discardPrepared()
                 token = UUID.randomUUID().toString()
-                mutableState.update { it.copy(mode = ImportMode.MERGE, restoreAppearance = false, preview = null, message = null, warnings = emptyList()) }
+                mutableState.update { it.copy(mode = ImportMode.MERGE, restoreAppearance = false, autoGroup = true,
+                    preview = null, message = null, warnings = emptyList()) }
                 setPhase(TransferPhase.READING)
-                val preview = manager.prepareImport(uri, token!!, ::progress)
+                val preview = manager.prepareImport(uri, token!!, progress = ::progress)
                 mutableState.update { it.copy(preview = preview) }
                 setPhase(TransferPhase.PREVIEW)
             } catch (error: Exception) { handleFailure(error) }
@@ -118,6 +121,22 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
         if (mutableState.value.phase == TransferPhase.PREVIEW) publish(mutableState.value.copy(restoreAppearance = restore))
     }
 
+    fun setAutoGroup(autoGroup: Boolean) {
+        val current = mutableState.value
+        if (current.phase != TransferPhase.PREVIEW || current.preview?.format != TransferFormat.BOOKMARKS_HTML ||
+            current.autoGroup == autoGroup || closing) return
+        val preparedToken = token ?: return
+        publish(current.copy(autoGroup = autoGroup, phase = TransferPhase.GROUPING,
+            progress = TransferProgress("正在更新分组预览…")))
+        operation = viewModelScope.launch {
+            try {
+                val preview = manager.previewImport(preparedToken, autoGroup)
+                mutableState.update { it.copy(preview = preview) }
+                setPhase(TransferPhase.PREVIEW)
+            } catch (error: Exception) { handleFailure(error) }
+        }
+    }
+
     fun commitImport() {
         val state = mutableState.value
         val preview = state.preview ?: return
@@ -127,7 +146,7 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
         setPhase(TransferPhase.COMMITTING)
         operation = viewModelScope.launch {
             try {
-                val result = manager.commitImport(preparedToken, state.mode, state.restoreAppearance, ::progress)
+                val result = manager.commitImport(preparedToken, state.mode, state.restoreAppearance, state.autoGroup, ::progress)
                 val message = (if (result.replaced) "已恢复 ${result.imported} 条收藏" else "已新增 ${result.imported} 条收藏") +
                     (if (result.addedTags > 0) "，新增 ${result.addedTags} 个标签" else "") +
                     (if (result.tagUpdatedBookmarks > 0) "，为 ${result.tagUpdatedBookmarks} 条收藏补充标签" else "") +
@@ -234,6 +253,7 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
         saved["transfer.token"] = token
         saved["transfer.mode"] = current.mode.name
         saved["transfer.appearance"] = current.restoreAppearance
+        saved["transfer.autoGroup"] = current.autoGroup
     }
 
     override fun onCleared() {

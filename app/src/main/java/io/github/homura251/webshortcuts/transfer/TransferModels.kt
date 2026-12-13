@@ -54,9 +54,10 @@ data class ImportPreview(
     val tagUpdatedCount: Int = 0,
     val localTagCount: Int = 0,
     val mergedTagCount: Int = 0,
+    val groupNames: List<String> = emptyList(),
 ) {
     val canMerge get() = localCount + newCount <= 2000 && mergedTagCount <= 2000 && (format == TransferFormat.BACKUP_ZIP || itemCount > 0 || duplicateCount > 0)
-    val canReplace get() = format == TransferFormat.BACKUP_ZIP || itemCount > 0
+    val canReplace get() = tagCount <= 2000 && (format == TransferFormat.BACKUP_ZIP || itemCount > 0)
 }
 
 data class ExportPreview(
@@ -96,7 +97,7 @@ internal data class PreparedImport(
 )
 
 enum class TransferPhase {
-    IDLE, PICK_IMPORT, READING, PREVIEW, PREPARING_EXPORT, EXPORT_READY, PICK_EXPORT,
+    IDLE, PICK_IMPORT, READING, PREVIEW, GROUPING, PREPARING_EXPORT, EXPORT_READY, PICK_EXPORT,
     WRITING, COMMITTING, RESULT, ERROR,
 }
 
@@ -107,10 +108,11 @@ data class TransferUiState(
     val export: ExportPreview? = null,
     val mode: ImportMode = ImportMode.MERGE,
     val restoreAppearance: Boolean = false,
+    val autoGroup: Boolean = true,
     val progress: TransferProgress = TransferProgress(""),
     val message: String? = null,
     val warnings: List<String> = emptyList(),
 ) {
-    val working get() = phase in setOf(TransferPhase.READING, TransferPhase.PREPARING_EXPORT, TransferPhase.WRITING, TransferPhase.COMMITTING)
+    val working get() = phase in setOf(TransferPhase.READING, TransferPhase.GROUPING, TransferPhase.PREPARING_EXPORT, TransferPhase.WRITING, TransferPhase.COMMITTING)
     val canDismiss get() = phase != TransferPhase.COMMITTING
 }

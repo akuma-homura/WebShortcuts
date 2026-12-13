@@ -16,8 +16,14 @@
     <string name="transfer_merge">合并</string>
     <string name="transfer_replace">全量替换</string>
     <string name="transfer_restore_appearance">恢复备份中的外观设置</string>
-    <string name="transfer_keep_local">重复项保留本机的名称、网址和图标；ZIP 仅补充新标签。</string>
-    <string name="transfer_html_note">文件夹中的书签平铺导入，不含标签。图标先使用字母回退，可随后手动刷新。</string>
+    <string name="transfer_keep_local">重复项保留本机的名称、网址和图标，并补充导入的新标签。</string>
+    <string name="transfer_html_note">图标先使用字母回退，可随后手动刷新。</string>
+    <string name="transfer_auto_group">自动分组</string>
+    <string name="transfer_auto_group_detail">优先按书签文件夹分组，其余按网站域名分组</string>
+    <string name="transfer_group_counts">分组 %1$d 个（保存为标签）；合并将新增 %2$d 个标签，并为 %3$d 条重复收藏补充标签。</string>
+    <string name="transfer_group_total">分组 %1$d 个（保存为标签）。</string>
+    <string name="transfer_group_names">分组预览：%1$s</string>
+    <string name="transfer_group_limit">分组后的标签超过 2000 个，请关闭自动分组，或先整理标签后重试。</string>
     <string name="transfer_empty_html">没有可导入的 HTTP(S) 网站，不会替换本机收藏。</string>
     <string name="transfer_limit">合并后超过 2000 条上限，请选择替换或整理本机收藏。</string>
     <string name="transfer_confirm">确认导入</string>

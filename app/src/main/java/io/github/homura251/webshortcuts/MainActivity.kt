@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
                         catch (error: Exception) { transferViewModel.pickerFailed(error) }
                     }, onExport = transferViewModel::prepareExport, onModeChange = transferViewModel::setMode,
                     onRestoreAppearance = transferViewModel::setRestoreAppearance,
+                    onAutoGroup = transferViewModel::setAutoGroup,
                     onCommit = transferViewModel::commitImport, onRetry = transferViewModel::restart,
                     onChooseDestination = transferViewModel::retryExportPicker)
             }

@@ -11,6 +11,8 @@ internal data class TagImport(
     val retained: List<BookmarkItem>,
     val addedTags: Int,
     val updatedBookmarks: Int,
+    /** One HTML URL can update several local account-specific bookmarks. */
+    val updatedIncomingItems: Int,
 ) {
     companion object {
         fun merge(local: LibrarySnapshot, parsed: ParsedImport, format: TransferFormat): TagImport {
@@ -24,19 +26,25 @@ internal data class TagImport(
                 }
                 mapping[incoming.id] = match.id
             }
-            val existing = local.bookmarks.associateBy { if (format == TransferFormat.BACKUP_ZIP) it.id else it.url }
+            fun importKey(item: BookmarkItem) = if (format == TransferFormat.BACKUP_ZIP) item.id else item.url
+            val existing = local.bookmarks.mapTo(mutableSetOf(), ::importKey)
             val mapped = parsed.items.map { it.copy(tagIds = it.tagIds.mapTo(linkedSetOf(), mapping::getValue)) }
-            val incoming = mapped.filter { (if (format == TransferFormat.BACKUP_ZIP) it.id else it.url) !in existing }
-            val additions = if (format == TransferFormat.BACKUP_ZIP) mapped.associate { it.id to it.tagIds } else emptyMap()
+            val incoming = mapped.filter { importKey(it) !in existing }
+            val additions = mapped.associate { importKey(it) to it.tagIds }
             var updated = 0
+            val updatedKeys = mutableSetOf<String>()
+            val updatedAt = System.currentTimeMillis()
             val retained = local.bookmarks.map { item ->
-                val union = item.tagIds + additions[item.id].orEmpty()
+                val key = importKey(item)
+                val union = item.tagIds + additions[key].orEmpty()
                 if (union == item.tagIds) item else {
                     updated++
-                    item.copy(tagIds = union, updatedAt = System.currentTimeMillis())
+                    updatedKeys += key
+                    item.copy(tagIds = union, updatedAt = updatedAt)
                 }
             }
-            return TagImport(LibrarySnapshot(incoming + retained, tags), incoming, retained, tags.size - local.tags.size, updated)
+            return TagImport(LibrarySnapshot(incoming + retained, tags), incoming, retained,
+                tags.size - local.tags.size, updated, updatedKeys.size)
         }
     }
 }

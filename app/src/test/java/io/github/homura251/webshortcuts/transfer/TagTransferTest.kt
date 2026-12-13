@@ -138,7 +138,7 @@ class TagTransferTest {
         assertEquals(7, repo.find(item.id)!!.imageVersion)
     }
 
-    @Test fun htmlMergeIgnoresFolderAndTagsAttributesAndKeepsLocalAssociations() = runBlocking {
+    @Test fun htmlMergeAddsFolderTagsAndKeepsLocalContentAndExistingAssociations() = runBlocking {
         repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag)))
         val html = File(context.cacheDir, "browser.html").apply {
             writeText("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>Folder</H3><DL>" +
@@ -146,29 +146,171 @@ class TagTransferTest {
                 "<DT><A HREF='https://new.test/' TAGS='Remote'>New</A></DL></DL>")
         }
         val t = token()
-        manager.prepareImport(Uri.fromFile(html), t) {}
-        manager.commitImport(t, ImportMode.MERGE, false) {}
-        assertEquals(item, repo.find(item.id))
-        assertEquals(listOf(localTag), repo.library.value.tags)
-        assertTrue(repo.library.value.bookmarks.first().tagIds.isEmpty())
+        val preview = manager.prepareImport(Uri.fromFile(html), t) {}
+        assertEquals(1, preview.tagCount)
+        assertEquals(1, preview.newTagCount)
+        assertEquals(1, preview.tagUpdatedCount)
+        val result = manager.commitImport(t, ImportMode.MERGE, false) {}
+        assertEquals(1, result.imported)
+        assertEquals(1, result.tagUpdatedBookmarks)
+        assertEquals(0, result.skippedDuplicates)
+        val folder = repo.library.value.tags.single { it.name == "Folder" }
+        val retained = repo.find(item.id)!!
+        assertEquals(item.copy(tagIds = item.tagIds + folder.id, updatedAt = retained.updatedAt), retained)
+        assertEquals(listOf(localTag, folder), repo.library.value.tags)
+        assertEquals(setOf(folder.id), repo.library.value.bookmarks.first().tagIds)
         val exported = manager.prepareExport(TransferFormat.BOOKMARKS_HTML, token()) {}
         val text = File(context.cacheDir, "transfers/${exported.token}/export.html").readText()
         assertFalse(text.contains("TAGS="))
         assertFalse(text.contains(">Work<"))
     }
 
-    @Test fun htmlReplaceClearsCatalogAndPreviewExplicitlyReportsLocalTags() = runBlocking {
+    @Test fun htmlReplaceWithGroupingDisabledClearsCatalogAndPreviewReportsLocalTags() = runBlocking {
         repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag)))
         val html = File(context.cacheDir, "browser.html").apply {
             writeText("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF='https://new.test/'>New</A></DL>")
         }
         val t = token()
-        val preview = manager.prepareImport(Uri.fromFile(html), t) {}
+        manager.prepareImport(Uri.fromFile(html), t) {}
+        val preview = manager.previewImport(t, autoGroup = false)
         assertEquals(0, preview.tagCount)
         assertEquals(1, preview.localTagCount)
-        manager.commitImport(t, ImportMode.REPLACE, false) {}
+        manager.commitImport(t, ImportMode.REPLACE, false, autoGroup = false) {}
         assertTrue(repo.library.value.tags.isEmpty())
         assertTrue(repo.library.value.bookmarks.single().tagIds.isEmpty())
+    }
+
+    @Test fun htmlMergeUpdatesAllAccountsForOneUrlAndRepeatedImportDoesNotWriteAgain() = runBlocking {
+        val first = item.copy(browserPackage = "com.android.chrome")
+        val second = item.copy(id = "second-account", title = "Personal", browserPackage = "org.mozilla.firefox", imageVersion = 9)
+        val projects = BookmarkTag("existing-projects", "PROJECTS")
+        repo.replaceAll(LibrarySnapshot(listOf(first, second), listOf(localTag, projects)))
+        val html = File(context.cacheDir, "accounts.html").apply {
+            writeText("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>Projects</H3><DL>" +
+                "<DT><A HREF='https://local.test/'>Remote title</A></DL>" +
+                "<DT><H3>Reference</H3><DL><DT><A HREF='https://local.test/'>Duplicate</A></DL></DL>")
+        }
+        val t = token()
+        val preview = manager.prepareImport(Uri.fromFile(html), t) {}
+        assertEquals(0, preview.newCount)
+        assertEquals(2, preview.duplicateCount)
+        assertEquals(1, preview.newTagCount)
+        assertEquals(2, preview.tagUpdatedCount)
+        val result = manager.commitImport(t, ImportMode.MERGE, false) {}
+        assertEquals(0, result.imported)
+        assertEquals(1, result.addedTags)
+        assertEquals(2, result.tagUpdatedBookmarks)
+        assertEquals(1, result.skippedDuplicates)
+        val reference = repo.library.value.tags.single { it.name == "Reference" }
+        assertEquals(listOf(localTag, projects, reference), repo.library.value.tags)
+        assertEquals(listOf(first.id, second.id), repo.library.value.bookmarks.map { it.id })
+        listOf(first, second).forEach { original ->
+            val actual = repo.find(original.id)!!
+            assertEquals(original.copy(tagIds = setOf(localTag.id, projects.id, reference.id),
+                updatedAt = actual.updatedAt), actual)
+        }
+
+        val committed = repo.library.value
+        val file = File(context.filesDir, "bookmarks.json")
+        val disk = file.readBytes()
+        val again = token()
+        val nextPreview = manager.prepareImport(Uri.fromFile(html), again) {}
+        assertEquals(0, nextPreview.tagUpdatedCount)
+        assertEquals(0, nextPreview.newTagCount)
+        // Any unnecessary repository write would fail against this AtomicFile staging directory.
+        val block = File(file.path + ".new").apply { mkdirs() }
+        try {
+            val next = manager.commitImport(again, ImportMode.MERGE, false) {}
+            assertEquals(0, next.imported)
+            assertEquals(0, next.tagUpdatedBookmarks)
+            assertEquals(2, next.skippedDuplicates)
+            assertEquals(committed, repo.library.value)
+            assertArrayEquals(disk, file.readBytes())
+        } finally { block.deleteRecursively() }
+    }
+
+    @Test fun htmlGroupingCanBeDisabledWithoutChangingExistingTagsOrCreatingNewOnes() = runBlocking {
+        repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag)))
+        val html = File(context.cacheDir, "optional-groups.html").apply {
+            writeText("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>Folder</H3><DL>" +
+                "<DT><A HREF='https://local.test/'>Duplicate</A>" +
+                "<DT><A HREF='https://new.test/'>New</A></DL></DL>")
+        }
+        val t = token()
+        val grouped = manager.prepareImport(Uri.fromFile(html), t) {}
+        assertEquals(1, grouped.tagCount)
+        assertEquals(1, grouped.tagUpdatedCount)
+        val flat = manager.previewImport(t, autoGroup = false)
+        assertEquals(0, flat.tagCount)
+        assertEquals(0, flat.newTagCount)
+        assertEquals(0, flat.tagUpdatedCount)
+        val result = manager.commitImport(t, ImportMode.MERGE, false, autoGroup = false) {}
+        assertEquals(1, result.imported)
+        assertEquals(1, result.skippedDuplicates)
+        assertEquals(0, result.addedTags)
+        assertEquals(0, result.tagUpdatedBookmarks)
+        assertEquals(item, repo.find(item.id))
+        assertEquals(listOf(localTag), repo.library.value.tags)
+        assertTrue(repo.library.value.bookmarks.first().tagIds.isEmpty())
+    }
+
+    @Test fun htmlReplaceKeepsAutomaticGroupsAndDropsOldCatalog() = runBlocking {
+        repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag)))
+        val html = File(context.cacheDir, "replacement.html").apply {
+            writeText("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>" +
+                "<DT><A HREF='https://new.test/one'>One</A>" +
+                "<DT><A HREF='https://new.test/two'>Two</A></DL>")
+        }
+        val t = token()
+        val preview = manager.prepareImport(Uri.fromFile(html), t) {}
+        assertEquals(1, preview.tagCount)
+        assertEquals(1, preview.localTagCount)
+        val result = manager.commitImport(t, ImportMode.REPLACE, false) {}
+        assertEquals(2, result.imported)
+        assertEquals(1, result.addedTags)
+        val group = repo.library.value.tags.single()
+        assertEquals("new.test", group.name)
+        assertTrue(repo.library.value.bookmarks.all { it.tagIds == setOf(group.id) })
+        assertNull(repo.find(item.id))
+    }
+
+    @Test fun disablingHtmlGroupingAllowsMergeWhenCatalogIsFull() = runBlocking {
+        repo.replaceAll(LibrarySnapshot(tags = (0 until 2000).map { BookmarkTag("local-$it", "Local $it") }))
+        val html = File(context.cacheDir, "limit.html").apply {
+            writeText("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF='https://new.test/'>New</A></DL>")
+        }
+        val t = token()
+        val grouped = manager.prepareImport(Uri.fromFile(html), t) {}
+        assertFalse(grouped.canMerge)
+        assertTrue(grouped.canReplace)
+        assertTrue(runCatching { manager.commitImport(t, ImportMode.MERGE, false) {} }.isFailure)
+        assertEquals(2000, repo.library.value.tags.size)
+        assertTrue(repo.library.value.bookmarks.isEmpty())
+        val flat = manager.previewImport(t, autoGroup = false)
+        assertTrue(flat.canMerge)
+        manager.commitImport(t, ImportMode.MERGE, false, autoGroup = false) {}
+        assertEquals(2000, repo.library.value.tags.size)
+        assertTrue(repo.library.value.bookmarks.single().tagIds.isEmpty())
+    }
+
+    @Test fun failedHtmlMergeRollsBackAutomaticGroupsAndExistingBookmarkAssociations() = runBlocking {
+        val original = LibrarySnapshot(listOf(item), listOf(localTag))
+        repo.replaceAll(original)
+        val html = File(context.cacheDir, "rollback.html").apply {
+            writeText("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><H3>Folder</H3><DL>" +
+                "<DT><A HREF='https://local.test/'>Duplicate</A>" +
+                "<DT><A HREF='https://new.test/'>New</A></DL></DL>")
+        }
+        val t = token()
+        manager.prepareImport(Uri.fromFile(html), t) {}
+        val file = File(context.filesDir, "bookmarks.json")
+        val bytes = file.readBytes()
+        val block = File(file.path + ".new").apply { mkdirs() }
+        try {
+            assertTrue(runCatching { manager.commitImport(t, ImportMode.MERGE, false) {} }.isFailure)
+            assertEquals(original, repo.library.value)
+            assertArrayEquals(bytes, file.readBytes())
+        } finally { block.deleteRecursively() }
     }
 
     @Test fun oldZipMergeKeepsTagsAndOldZipReplaceClearsTags() = runBlocking {
