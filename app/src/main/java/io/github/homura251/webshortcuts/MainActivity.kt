@@ -99,7 +99,8 @@ class MainActivity : ComponentActivity() {
                     onAppearanceChange = { if (!container.transferGate.busy.value && state.reorder == null) themePreferences.update(it) },
                     sortActions = io.github.homura251.webshortcuts.ui.SortActions(
                         change = viewModel::setSorting, begin = viewModel::beginReorder, move = viewModel::moveReorder,
-                        save = viewModel::saveReorder, cancel = viewModel::cancelReorder),
+                        save = viewModel::saveReorder, cancel = viewModel::cancelReorder,
+                        beginDrag = viewModel::beginBookmarkDrag),
                     tagActions = TagActions(
                         filter = viewModel::setTagFilter, toggleFilter = viewModel::toggleTagFilter,
                         select = viewModel::select, selectAll = viewModel::selectAll, cancelSelection = viewModel::cancelSelection,
@@ -128,6 +129,7 @@ class MainActivity : ComponentActivity() {
                     }, onExport = transferViewModel::prepareExport, onModeChange = transferViewModel::setMode,
                     onRestoreAppearance = transferViewModel::setRestoreAppearance,
                     onAutoGroup = transferViewModel::setAutoGroup,
+                    onDestinationFolder = transferViewModel::setDestinationFolder,
                     onCommit = transferViewModel::commitImport, onRetry = transferViewModel::restart,
                     onChooseDestination = transferViewModel::retryExportPicker)
             }

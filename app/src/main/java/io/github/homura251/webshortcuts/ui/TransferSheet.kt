@@ -9,25 +9,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.ImportExport
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,8 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderDestination
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppImportButton
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppTransferText
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppTransferTextRole
 import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.transfer.ImportMode
 import io.github.homura251.webshortcuts.transfer.TransferFormat
@@ -73,6 +71,7 @@ fun TransferSheet(
     onModeChange: (ImportMode) -> Unit,
     onRestoreAppearance: (Boolean) -> Unit,
     onAutoGroup: (Boolean) -> Unit,
+    onDestinationFolder: (String?) -> Unit,
     onCommit: () -> Unit,
     onRetry: () -> Unit,
     onChooseDestination: () -> Unit,
@@ -82,12 +81,12 @@ fun TransferSheet(
         onDismissRequest = { if (state.canDismiss) onDismiss() },
         sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
-            confirmValueChange = { canDismiss },
+            confirmValueChange = { it != SheetValue.Hidden || canDismiss },
         ),
     ) {
         TransferContent(
             state, onDismiss, onChooseImport, onExport, onModeChange, onRestoreAppearance,
-            onCommit, onRetry, onChooseDestination, onAutoGroup,
+            onCommit, onRetry, onChooseDestination, onAutoGroup, onDestinationFolder,
         )
     }
 }
@@ -105,8 +104,13 @@ internal fun TransferContent(
     onRetry: () -> Unit = {},
     onChooseDestination: () -> Unit = {},
     onAutoGroup: (Boolean) -> Unit = {},
+    onDestinationFolder: (String?) -> Unit = {},
 ) {
-    var confirmReplace by rememberSaveable { mutableStateOf(false) }
+    var confirmReplace by remember(state.preview, state.destinationFolder, state.mode, state.phase) { mutableStateOf(false) }
+    var showFolderPicker by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.phase) {
+        if (state.phase in setOf(TransferPhase.IDLE, TransferPhase.ERROR, TransferPhase.RESULT)) showFolderPicker = false
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -120,33 +124,31 @@ internal fun TransferContent(
             stringResource(R.string.transfer_title),
             onDismiss,
             supporting = if (state.phase == TransferPhase.IDLE) stringResource(R.string.transfer_subtitle) else null,
-            icon = Icons.Default.ImportExport,
+            icon = AppSymbols.ImportExport,
             dismissEnabled = state.canDismiss,
             dismissTag = "close_transfer",
         )
         when (state.phase) {
             TransferPhase.IDLE -> {
                 TonalCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(AppSpacing.content)) {
-                    ExpressiveButton(
+                    AppImportButton(
+                        title = stringResource(R.string.transfer_choose),
                         onClick = onChooseImport,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("choose_import"),
-                    ) {
-                        Icon(Icons.Default.FileDownload, null, Modifier.padding(end = 8.dp).size(20.dp))
-                        Text(stringResource(R.string.transfer_choose))
-                    }
+                        modifier = Modifier.testTag("choose_import"),
+                    )
                 }
                 ConnectedGroup {
                     TransferExportOption(
                         title = R.string.transfer_export_zip,
                         detail = R.string.transfer_zip_detail,
-                        icon = Icons.Default.FolderZip,
+                        icon = AppSymbols.FolderZip,
                         tag = "export_zip",
                         index = 0,
                     ) { onExport(TransferFormat.BACKUP_ZIP) }
                     TransferExportOption(
                         title = R.string.transfer_export_html,
                         detail = R.string.transfer_html_detail,
-                        icon = Icons.Default.Language,
+                        icon = AppSymbols.Language,
                         tag = "export_html",
                         index = 1,
                     ) { onExport(TransferFormat.BOOKMARKS_HTML) }
@@ -157,8 +159,8 @@ internal fun TransferContent(
                 TonalCard(Modifier.fillMaxWidth()) {
                     SectionHeader(stringResource(R.string.transfer_preview_title))
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.micro),
                     ) {
                         ExpressiveStatusPill(
                             text = stringResource(
@@ -176,9 +178,9 @@ internal fun TransferContent(
                             )
                         }
                     }
-                    Text(
+                    AppTransferText(
                         stringResource(R.string.transfer_preview_counts, preview.itemCount, preview.duplicateCount, preview.skippedCount),
-                        style = MaterialTheme.typography.titleSmall,
+                        role = AppTransferTextRole.COUNT,
                         modifier = Modifier.testTag("import_counts"),
                     )
                     SupportingText(
@@ -226,17 +228,29 @@ internal fun TransferContent(
                         )
                     }
                 }
-                if (preview.format == TransferFormat.BOOKMARKS_HTML) {
-                    ConnectedSwitchItem(
-                        index = 0,
-                        count = 1,
-                        title = stringResource(R.string.transfer_auto_group),
-                        supporting = stringResource(R.string.transfer_auto_group_detail),
-                        icon = Icons.Default.Folder,
-                        checked = state.autoGroup,
-                        onCheckedChange = onAutoGroup,
-                        modifier = Modifier.testTag("import_auto_group"),
-                    )
+                if (preview.format == TransferFormat.BOOKMARKS_HTML && preview.itemCount > 0) {
+                    ConnectedGroup {
+                        AppFolderDestination(
+                            title = stringResource(R.string.transfer_destination_folder),
+                            supporting = state.destinationFolder?.let {
+                                stringResource(R.string.transfer_destination_selected, it)
+                            } ?: stringResource(R.string.transfer_destination_empty),
+                            onClick = { showFolderPicker = true },
+                            index = 0,
+                            count = 2,
+                            modifier = Modifier.testTag("import_destination_folder"),
+                        )
+                        ConnectedSwitchItem(
+                            index = 1,
+                            count = 2,
+                            title = stringResource(R.string.transfer_auto_group),
+                            supporting = stringResource(R.string.transfer_auto_group_detail),
+                            icon = AppSymbols.Folder,
+                            checked = state.autoGroup,
+                            onCheckedChange = onAutoGroup,
+                            modifier = Modifier.testTag("import_auto_group"),
+                        )
+                    }
                 }
                 ExpressiveConnectedChoices(
                     options = listOf(
@@ -248,18 +262,20 @@ internal fun TransferContent(
                     fillWidth = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (preview.tagCount > LibraryTags.MAX_TAGS ||
-                    (state.mode == ImportMode.MERGE && preview.mergedTagCount > LibraryTags.MAX_TAGS)) {
+                if ((if (state.mode == ImportMode.MERGE) preview.mergedTagCount else preview.tagCount) > LibraryTags.MAX_TAGS) {
                     SupportingText(stringResource(
                         if (preview.format == TransferFormat.BOOKMARKS_HTML) R.string.transfer_group_limit else R.string.transfer_tag_limit
                     ))
+                }
+                if (state.mode == ImportMode.MERGE && preview.mergeTooLarge) {
+                    SupportingText(stringResource(R.string.transfer_merge_size_limit))
                 }
                 if (preview.hasAppearance) {
                     ConnectedSwitchItem(
                         index = 0,
                         count = 1,
                         title = stringResource(R.string.transfer_restore_appearance),
-                        icon = Icons.Default.Palette,
+                        icon = AppSymbols.Palette,
                         checked = state.restoreAppearance,
                         onCheckedChange = onRestoreAppearance,
                         modifier = Modifier.testTag("restore_appearance"),
@@ -273,7 +289,7 @@ internal fun TransferContent(
                 ExpressiveButton(
                     onClick = { if (state.mode == ImportMode.REPLACE) confirmReplace = true else onCommit() },
                     enabled = if (state.mode == ImportMode.MERGE) preview.canMerge else preview.canReplace,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("confirm_import"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = AppSpacing.minimumTouchTarget).testTag("confirm_import"),
                 ) {
                     Text(stringResource(R.string.transfer_confirm))
                 }
@@ -283,7 +299,7 @@ internal fun TransferContent(
             TransferPhase.EXPORT_READY, TransferPhase.PICK_EXPORT -> {
                 TonalCard(Modifier.fillMaxWidth()) {
                     SupportingText(stringResource(R.string.transfer_waiting_destination))
-                    ExpressiveTonalButton(onClick = onChooseDestination, modifier = Modifier.heightIn(min = 48.dp)) {
+                    ExpressiveTonalButton(onClick = onChooseDestination, modifier = Modifier.heightIn(min = AppSpacing.minimumTouchTarget)) {
                         Text(stringResource(R.string.transfer_choose_destination))
                     }
                 }
@@ -294,11 +310,11 @@ internal fun TransferContent(
                     emphasis = if (state.phase == TransferPhase.ERROR) TonalEmphasis.ERROR else TonalEmphasis.PRIMARY,
                 ) {
                     if (state.phase == TransferPhase.RESULT) SectionHeader(stringResource(R.string.transfer_result))
-                    Text(state.message.orEmpty(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("transfer_result"))
+                    AppTransferText(state.message.orEmpty(), AppTransferTextRole.BODY, modifier = Modifier.testTag("transfer_result"))
                 }
                 state.warnings.forEach { SupportingText(it) }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExpressiveButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact)) {
+                    ExpressiveButton(onClick = onDismiss, modifier = Modifier.heightIn(min = AppSpacing.minimumTouchTarget)) {
                         Text(stringResource(R.string.transfer_done))
                     }
                     ExpressiveTextButton(onClick = onRetry) { Text(stringResource(R.string.transfer_retry)) }
@@ -309,7 +325,7 @@ internal fun TransferContent(
                     val fraction = state.progress.fraction
                     if (fraction == null) ExpressiveLoading()
                     else ExpressiveProgressBar(progress = { fraction })
-                    Text(state.progress.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("transfer_progress"))
+                    AppTransferText(state.progress.message, AppTransferTextRole.BODY, modifier = Modifier.testTag("transfer_progress"))
                     if (state.phase == TransferPhase.COMMITTING) SupportingText(stringResource(R.string.transfer_committing))
                 }
             }
@@ -318,13 +334,32 @@ internal fun TransferContent(
             ExpressiveTextButton(onClick = onDismiss) { Text(stringResource(R.string.transfer_cancel_operation)) }
         }
     }
-    if (confirmReplace && state.phase == TransferPhase.PREVIEW) {
+    if (showFolderPicker && state.phase == TransferPhase.PREVIEW && state.preview?.format == TransferFormat.BOOKMARKS_HTML && state.preview.itemCount > 0) {
+        AppFolderPicker(
+            title = stringResource(R.string.transfer_destination_folder),
+            folders = state.preview.availableFolders,
+            selectedName = state.destinationFolder,
+            allowCreate = true,
+            onSelect = {
+                showFolderPicker = false
+                onDestinationFolder(it)
+            },
+            onDismiss = { showFolderPicker = false },
+        )
+    }
+    if (confirmReplace && state.phase == TransferPhase.PREVIEW && state.mode == ImportMode.REPLACE && state.preview?.canReplace == true) {
         ExpressiveAlertDialog(
             onDismissRequest = { confirmReplace = false },
             title = { Text(stringResource(R.string.transfer_replace_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.compact),
+                ) {
                     Text(stringResource(R.string.transfer_replace_body, state.preview?.localCount ?: 0, state.preview?.itemCount ?: 0))
+                    state.destinationFolder?.let {
+                        Text(stringResource(R.string.transfer_destination_selected, it))
+                    }
                     Text(
                         stringResource(
                             if (state.preview?.tagCount == 0 && (state.preview?.localTagCount ?: 0) > 0) {
@@ -354,7 +389,7 @@ internal fun TransferContent(
 
 @Composable
 private fun SupportingText(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier = modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    AppTransferText(text, AppTransferTextRole.DETAIL, modifier)
 }
 
 @Composable
@@ -367,6 +402,6 @@ private fun TransferExportOption(title: Int, detail: Int, icon: ImageVector, tag
         supporting = stringResource(detail),
         icon = icon,
         modifier = Modifier.testTag(tag),
-        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+        trailingContent = { Icon(AppSymbols.KeyboardArrowRight, contentDescription = null) },
     )
 }

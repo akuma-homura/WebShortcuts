@@ -18,10 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.OfflinePin
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.WebShortcutsApplication
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.ui.components.ExpressiveAlertDialog
@@ -174,19 +171,19 @@ class LocalPageActivity : ComponentActivity() {
                             )
                             ExpressiveStatusPill(
                                 text = stringResource(R.string.local_reader_offline),
-                                icon = Icons.Default.OfflinePin,
+                                icon = AppSymbols.OfflinePin,
                                 emphasis = TonalEmphasis.TERTIARY,
                             )
                         }
                     },
                     navigationIcon = {
                         ExpressiveIconButton(onClick = onClose) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.local_reader_close))
+                            Icon(AppSymbols.ArrowBack, stringResource(R.string.local_reader_close))
                         }
                     },
                     actions = {
                         ExpressiveIconButton(onClick = { reload++ }, enabled = !reading) {
-                            Icon(Icons.Default.Refresh, stringResource(R.string.local_reader_reload))
+                            Icon(AppSymbols.Refresh, stringResource(R.string.local_reader_reload))
                         }
                     },
                 )

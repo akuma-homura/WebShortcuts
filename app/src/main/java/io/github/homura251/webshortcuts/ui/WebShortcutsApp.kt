@@ -7,18 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.ImportExport
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,10 +33,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderButton
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
+import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.icons.CropRect
 import io.github.homura251.webshortcuts.icons.IconResolver
 import io.github.homura251.webshortcuts.ui.components.ExpressiveAlertDialog
@@ -98,6 +90,7 @@ fun WebShortcutsApp(
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     var showTagFilter by rememberSaveable { mutableStateOf(false) }
+    var showFolders by rememberSaveable { mutableStateOf(false) }
     var showTagManager by rememberSaveable { mutableStateOf(false) }
     var showSorting by rememberSaveable { mutableStateOf<String?>(null) }
     var sortQuery by rememberSaveable { mutableStateOf("") }
@@ -105,7 +98,13 @@ fun WebShortcutsApp(
     val orderedTags = remember(state.bookmarks, state.tags, state.sorting, locale) {
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
     }
+    val selectedFolder = state.tagFilter.ids.singleOrNull()?.let { id -> state.tags.firstOrNull { it.id == id } }
+    val canChooseFolder = !state.loading && state.error == null && !state.selectionMode &&
+        !state.transferBusy && !state.tagSaving && state.reorder == null && !state.importingLocal
     BackHandler(state.selectionMode && state.tagEditor == null) { tagActions.cancelSelection() }
+    BackHandler(state.reorder?.inline == true) {
+        if (state.reorder?.saving != true) sortActions.cancel()
+    }
     var deleteTarget by remember { mutableStateOf<BookmarkItem?>(null) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val autoCount = state.bookmarks.count { !it.isLocal && it.selectedIconSource == IconSourceMode.AUTO }
@@ -120,18 +119,27 @@ fun WebShortcutsApp(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = if (state.selectionMode) stringResource(R.string.selected_bookmark_count, state.selectedIds.size)
-                        else stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (state.selectionMode) {
+                        Text(
+                            text = stringResource(R.string.selected_bookmark_count, state.selectedIds.size),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        AppFolderButton(
+                            selectedName = selectedFolder?.name,
+                            ungrouped = state.tagFilter.untagged,
+                            selectedCount = state.tagFilter.ids.size,
+                            enabled = canChooseFolder,
+                            onClick = { showFolders = true },
+                        )
+                    }
                 },
                 navigationIcon = {
                     if (state.selectionMode) {
                         ExpressiveTonalIconButton(onClick = tagActions.cancelSelection, enabled = !state.tagSaving) {
-                            Icon(Icons.Default.Close, stringResource(R.string.cancel_selection))
+                            Icon(AppSymbols.Close, stringResource(R.string.cancel_selection))
                         }
                     }
                 },
@@ -155,18 +163,18 @@ fun WebShortcutsApp(
                             enabled = !state.transferBusy && !state.importingLocal,
                             modifier = Modifier.testTag("import_local_page"),
                         ) {
-                            Icon(Icons.Default.FolderOpen, stringResource(R.string.import_local_page))
+                            Icon(AppSymbols.Description, stringResource(R.string.import_local_page))
                         }
                         ExpressiveIconButton(
                             onClick = { showAppearance = true },
                             enabled = !state.transferBusy,
                             modifier = Modifier.testTag("open_appearance"),
                         ) {
-                            Icon(Icons.Default.Palette, contentDescription = stringResource(R.string.appearance_title))
+                            Icon(AppSymbols.Palette, contentDescription = stringResource(R.string.appearance_title))
                         }
                         Box {
                             ExpressiveIconButton(onClick = { menuExpanded = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
+                                Icon(AppSymbols.MoreVert, contentDescription = stringResource(R.string.more_options))
                             }
                             DropdownMenu(
                                 expanded = menuExpanded,
@@ -176,27 +184,27 @@ fun WebShortcutsApp(
                             ) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(if (state.refreshing) R.string.refreshing_all else R.string.refresh_all)) },
-                                    leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                    leadingIcon = { Icon(AppSymbols.Refresh, contentDescription = null) },
                                     enabled = autoCount > 0 && !state.refreshing && !state.transferBusy && state.reorder == null,
                                     onClick = { menuExpanded = false; onRefreshAll() },
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.transfer_title)) },
-                                    leadingIcon = { Icon(Icons.Default.ImportExport, contentDescription = null) },
+                                    leadingIcon = { Icon(AppSymbols.ImportExport, contentDescription = null) },
                                     enabled = !state.loading && state.error == null && !state.transferBusy && !state.tagSaving && state.reorder == null,
                                     onClick = { menuExpanded = false; onOpenTransfer() },
                                     modifier = Modifier.testTag("open_transfer"),
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.manage_tags)) },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null) },
+                                    leadingIcon = { Icon(AppSymbols.Label, null) },
                                     enabled = !state.transferBusy && !state.tagSaving,
                                     onClick = { menuExpanded = false; showTagManager = true },
                                     modifier = Modifier.testTag("manage_tags"),
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.about_menu)) },
-                                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                                    leadingIcon = { Icon(AppSymbols.Info, contentDescription = null) },
                                     onClick = { menuExpanded = false; showAbout = true },
                                 )
                             }
@@ -208,7 +216,7 @@ fun WebShortcutsApp(
         floatingActionButton = {
             ExpressiveExtendedFab(
                 text = stringResource(R.string.add_site),
-                icon = Icons.Default.Add,
+                icon = AppSymbols.Add,
                 onClick = { if (!state.transferBusy) onAdd() },
                 visible = !state.loading && state.error == null && state.bookmarks.isNotEmpty() && !state.selectionMode && state.reorder == null,
             )
@@ -245,6 +253,7 @@ fun WebShortcutsApp(
                 onDelete = { deleteTarget = it },
                 onClearRefreshSummary = onClearRefreshSummary,
                 tagActions = tagActions,
+                sortActions = sortActions,
                 onShowTagFilter = { showTagFilter = true },
                 onShowSorting = { sortQuery = ""; showSorting = OrderTarget.BOOKMARKS.name },
             )
@@ -277,6 +286,29 @@ fun WebShortcutsApp(
     if (showTagFilter && !state.selectionMode) TagPanel(stringResource(R.string.filter_tags), { showTagFilter = false }) {
         TagFilterContent(state, tagActions.filter)
     }
+    if (showFolders && canChooseFolder) {
+        fun switchFolder(filter: TagFilter) {
+            tagActions.filter(filter)
+            showFolders = false
+        }
+        AppFolderPicker(
+            title = stringResource(R.string.folders_title),
+            folders = orderedTags,
+            selectedName = selectedFolder?.name,
+            counts = remember(state.bookmarks) { LibraryOrdering.tagCounts(state.bookmarks) },
+            totalCount = state.bookmarks.size,
+            ungroupedCount = state.bookmarks.count { it.tagIds.isEmpty() },
+            ungroupedSelected = state.tagFilter.untagged,
+            multipleSelected = state.tagFilter.ids.size > 1,
+            onSelect = { name ->
+                if (name == null) switchFolder(TagFilter())
+                else orderedTags.firstOrNull { it.name == name }?.let { switchFolder(TagFilter(setOf(it.id))) }
+            },
+            onUngrouped = { switchFolder(TagFilter(untagged = true)) },
+            onManage = { showFolders = false; showTagManager = true },
+            onDismiss = { showFolders = false },
+        )
+    }
     if (showTagManager) TagPanel(stringResource(R.string.manage_tags), {
         if (!state.tagSaving) { tagActions.catalogNameChange(""); showTagManager = false }
     }, !state.tagSaving) {
@@ -304,11 +336,11 @@ fun WebShortcutsApp(
     showSorting?.let { target ->
         SortingSheet(state, OrderTarget.valueOf(target), sortQuery, { showSorting = null }, sortActions)
     }
-    if (state.reorder != null) ReorderDialog(state, sortActions, iconResolver)
+    if (state.reorder != null && !state.reorder.inline) ReorderDialog(state, sortActions, iconResolver)
     deleteTarget?.let { bookmark ->
         ExpressiveAlertDialog(
             onDismissRequest = { deleteTarget = null },
-            icon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
+            icon = { Icon(AppSymbols.DeleteOutline, contentDescription = null) },
             title = { Text(stringResource(R.string.delete_title, bookmark.title)) },
             text = { Text(stringResource(R.string.delete_body)) },
             confirmButton = {
@@ -324,7 +356,7 @@ fun WebShortcutsApp(
     if (showAbout) {
         ExpressiveAlertDialog(
             onDismissRequest = { showAbout = false },
-            icon = { Icon(Icons.Default.Lock, contentDescription = null) },
+            icon = { Icon(AppSymbols.Lock, contentDescription = null) },
             title = { Text(stringResource(R.string.about_title)) },
             text = { Text(stringResource(R.string.about_body), modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {

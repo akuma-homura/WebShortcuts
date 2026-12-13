@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.homura251.webshortcuts"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "1.5.2"
+        versionCode = 23
+        versionName = "1.5.3"
         testInstrumentationRunner = "io.github.homura251.webshortcuts.shortcuts.WindowTestRunner"
     }
     buildTypes {
@@ -50,9 +50,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
-    // Expressive APIs are not included in stable Material3 1.4.0.
-    implementation("androidx.compose.material3:material3:1.5.0-rc01")
-    implementation("androidx.compose.material:material-icons-extended")
+    // Pin stable Expressive APIs independently of the older Compose BOM.
+    implementation("androidx.compose.material3:material3:1.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jsoup:jsoup:1.18.3")

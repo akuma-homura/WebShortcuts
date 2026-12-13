@@ -19,19 +19,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,9 +36,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppEmptyFolder
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
+import io.github.homura251.webshortcuts.core.designsystem.widget.appBookmarkPlacement
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
@@ -93,6 +89,7 @@ internal fun BookmarkCollection(
     onShowSorting: () -> Unit = {},
     onImportLocal: () -> Unit = {},
     onSourceFilterChange: (SourceFilter) -> Unit = {},
+    sortActions: SortActions = SortActions(),
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val filtered = remember(state.bookmarks, state.tags, state.query, state.tagFilter, state.sorting, state.sourceFilter, locale) {
@@ -111,13 +108,31 @@ internal fun BookmarkCollection(
     val grid = layoutMode == LayoutMode.GRID
     // Two narrow cells cannot accommodate enlarged text and both 48dp action targets.
     val columns = if (grid && LocalDensity.current.fontScale < 1.5f) 2 else 1
+    val inlineOrder = state.reorder?.takeIf { it.inline && it.target == OrderTarget.BOOKMARKS }
+    val displayed = remember(filtered, inlineOrder?.orderedIds) {
+        if (inlineOrder == null) filtered else {
+            val byId = filtered.associateBy { it.id }
+            inlineOrder.orderedIds.mapNotNull(byId::get)
+        }
+    }
+    val displayedIds = remember(displayed) { displayed.map { it.id } }
+    val canDrag = displayed.size >= 2 && !state.loading && state.error == null &&
+        !state.selectionMode && !state.transferBusy && !state.tagSaving && !state.importingLocal &&
+        state.editor == null && state.tagEditor == null && state.reorder == null
+    val gridState = rememberLazyGridState()
+    val drag = rememberBookmarkDragState(gridState, displayedIds, canDrag, inlineOrder, sortActions)
+    val selectedFolder = state.tagFilter.ids.singleOrNull()?.let { id -> state.tags.firstOrNull { it.id == id } }
+    val scopedSearch = selectedFolder != null && (state.query.isNotBlank() || state.sourceFilter != SourceFilter.ALL)
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
+        state = gridState,
+        userScrollEnabled = inlineOrder == null,
         modifier = Modifier
             .widthIn(max = AppSpacing.contentMaxWidth)
             .fillMaxSize()
-            .testTag("bookmark_collection"),
+            .testTag("bookmark_collection")
+            .bookmarkDragGestures(drag),
         contentPadding = PaddingValues(start = AppSpacing.page, end = AppSpacing.page, top = 4.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -146,7 +161,13 @@ internal fun BookmarkCollection(
                 }
             }
             state.bookmarks.isEmpty() && state.error == null -> item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                EmptyBookmarks(onAdd, onImportLocal)
+                if (selectedFolder == null) EmptyBookmarks(onAdd, onImportLocal)
+                else Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.related)) {
+                    AppEmptyFolder(selectedFolder.name)
+                    ExpressiveTonalButton(onClick = onAdd, enabled = !state.transferBusy) {
+                        Text(stringResource(R.string.add_first_site))
+                    }
+                }
             }
             state.bookmarks.isNotEmpty() -> {
                 item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
@@ -160,16 +181,16 @@ internal fun BookmarkCollection(
                                 onQueryChange = onQueryChange,
                                 placeholder = stringResource(R.string.search_hint),
                                 clearDescription = stringResource(R.string.clear_search),
-                                enabled = !state.selectionMode,
+                                enabled = !state.selectionMode && state.reorder == null,
                             )
                         }
                         ExpressiveTonalIconButton(
                             onClick = onShowTagFilter,
-                            enabled = !state.selectionMode,
+                            enabled = !state.selectionMode && state.reorder == null,
                             highlighted = state.tagFilter.active,
                             modifier = Modifier.size(52.dp).testTag("open_tag_filter"),
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Label, stringResource(R.string.filter_tags))
+                            Icon(AppSymbols.Label, stringResource(R.string.filter_tags))
                         }
                     }
                 }
@@ -202,20 +223,20 @@ internal fun BookmarkCollection(
                             if (state.query.isNotBlank() || state.tagFilter.active || state.sourceFilter != SourceFilter.ALL) {
                                 ExpressiveStatusPill(
                                     text = stringResource(R.string.filtered_count, filtered.size),
-                                    icon = Icons.Default.Search,
+                                    icon = AppSymbols.Search,
                                     emphasis = TonalEmphasis.PRIMARY,
                                 )
                             } else {
                                 ExpressiveStatusPill(
                                     text = stringResource(R.string.bookmark_count, state.bookmarks.count { !it.isLocal }),
-                                    icon = Icons.Default.Language,
+                                    icon = AppSymbols.Language,
                                     emphasis = TonalEmphasis.SECONDARY,
                                 )
                                 val localCount = state.bookmarks.count { it.isLocal }
                                 if (localCount > 0) {
                                     ExpressiveStatusPill(
                                         text = stringResource(R.string.home_local_count, localCount),
-                                        icon = Icons.Default.FolderOpen,
+                                        icon = AppSymbols.FolderOpen,
                                         emphasis = TonalEmphasis.TERTIARY,
                                     )
                                 }
@@ -227,7 +248,7 @@ internal fun BookmarkCollection(
                             modifier = Modifier.testTag("open_bookmark_sort"),
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Filled.Sort,
+                                AppSymbols.Sort,
                                 stringResource(R.string.sort_current, sortLabel(state.sorting, OrderTarget.BOOKMARKS)),
                             )
                         }
@@ -238,10 +259,20 @@ internal fun BookmarkCollection(
                             modifier = Modifier.testTag("layout_toggle"),
                         ) {
                             Icon(
-                                if (grid) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                if (grid) AppSymbols.ViewList else AppSymbols.GridView,
                                 contentDescription = stringResource(if (grid) R.string.show_list else R.string.show_grid),
                             )
                         }
+                    }
+                }
+                if (filtered.size >= 2 && !state.selectionMode) {
+                    item(key = "drag_hint", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            stringResource(if (state.query.isNotBlank() || state.tagFilter.active || state.sourceFilter != SourceFilter.ALL)
+                                R.string.long_press_sort_filtered_hint else R.string.long_press_sort_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 if (state.tagFilter.active) {
@@ -256,8 +287,8 @@ internal fun BookmarkCollection(
                                     selected = true,
                                     onClick = { tagActions.filter(TagFilter()) },
                                     label = { Text(stringResource(R.string.untagged), style = MaterialTheme.typography.labelMedium) },
-                                    trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) },
-                                    enabled = !state.selectionMode,
+                                    trailingIcon = { Icon(AppSymbols.Close, null, Modifier.size(16.dp)) },
+                                    enabled = !state.selectionMode && state.reorder == null,
                                     modifier = Modifier.testTag("selected_untagged"),
                                 )
                             }
@@ -266,14 +297,14 @@ internal fun BookmarkCollection(
                                     selected = true,
                                     onClick = { tagActions.toggleFilter(tag.id) },
                                     label = { Text(tag.name, maxLines = 1, style = MaterialTheme.typography.labelMedium) },
-                                    trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) },
-                                    enabled = !state.selectionMode,
+                                    trailingIcon = { Icon(AppSymbols.Close, null, Modifier.size(16.dp)) },
+                                    enabled = !state.selectionMode && state.reorder == null,
                                     modifier = Modifier.testTag("selected_filter_${tag.id}"),
                                 )
                             }
                             ExpressiveTextButton(
                                 onClick = { tagActions.filter(TagFilter()) },
-                                enabled = !state.selectionMode,
+                                enabled = !state.selectionMode && state.reorder == null,
                                 modifier = Modifier.testTag("clear_tag_filters"),
                             ) {
                                 Text(stringResource(R.string.clear_tag_filters))
@@ -296,7 +327,7 @@ internal fun BookmarkCollection(
                                     enabled = state.selectedIds.isNotEmpty() && !state.tagSaving,
                                     modifier = Modifier.testTag("batch_add_tags"),
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(AppSymbols.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.add_tags))
                                 }
@@ -305,7 +336,7 @@ internal fun BookmarkCollection(
                                     enabled = state.selectedIds.isNotEmpty() && !state.tagSaving,
                                     modifier = Modifier.testTag("batch_remove_tags"),
                                 ) {
-                                    Icon(Icons.Default.Remove, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(AppSymbols.Remove, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.remove_tags))
                                 }
@@ -318,7 +349,11 @@ internal fun BookmarkCollection(
                         RefreshFeedback(state, onClearRefreshSummary)
                     }
                 }
-                if (filtered.isEmpty()) {
+                if (filtered.isEmpty() && selectedFolder != null && !scopedSearch) {
+                    item(key = "empty_folder", span = { GridItemSpan(maxLineSpan) }) {
+                        AppEmptyFolder(selectedFolder.name)
+                    }
+                } else if (filtered.isEmpty()) {
                     item(key = "no_results", span = { GridItemSpan(maxLineSpan) }) {
                         TonalCard(
                             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -330,13 +365,13 @@ internal fun BookmarkCollection(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    Icons.Default.SearchOff,
+                                    AppSymbols.SearchOff,
                                     contentDescription = null,
                                     modifier = Modifier.size(36.dp),
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                                 Text(
-                                    stringResource(R.string.no_results_title),
+                                    stringResource(if (scopedSearch) R.string.folder_no_results else R.string.no_results_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     textAlign = TextAlign.Center,
                                 )
@@ -350,18 +385,31 @@ internal fun BookmarkCollection(
                                     onClick = {
                                         onQueryChange("")
                                         onSourceFilterChange(SourceFilter.ALL)
-                                        tagActions.filter(TagFilter())
+                                        if (!scopedSearch) tagActions.filter(TagFilter())
                                     },
                                     enabled = !state.selectionMode,
                                     modifier = Modifier.padding(top = 4.dp),
                                 ) {
-                                    Text(stringResource(R.string.clear_search))
+                                    Text(stringResource(if (scopedSearch) R.string.folder_clear_search else R.string.clear_search))
                                 }
                             }
                         }
                     }
                 }
-                items(filtered, key = { it.id }, contentType = { "bookmark" }) { bookmark ->
+                items(displayed, key = { it.id }, contentType = { "bookmark" }) { bookmark ->
+                    val moving = drag.draggedId == bookmark.id
+                    val index = displayedIds.indexOf(bookmark.id)
+                    val upLabel = stringResource(R.string.organize_up)
+                    val downLabel = stringResource(R.string.organize_down)
+                    val position = stringResource(R.string.organize_position, index + 1, displayed.size)
+                    val placement = appBookmarkPlacement(moving) { drag.translation(bookmark.id) }
+
+                    fun moveAccessibly(toIndex: Int): Boolean {
+                        if (!sortActions.beginDrag(displayedIds)) return false
+                        sortActions.move(bookmark.id, toIndex)
+                        sortActions.save()
+                        return true
+                    }
                     BookmarkCard(
                         bookmark = bookmark,
                         iconResolver = iconResolver,
@@ -378,12 +426,21 @@ internal fun BookmarkCollection(
                         selectedTags = state.tagFilter.ids,
                         onTagClick = tagActions.toggleFilter,
                         onEditTags = { tagActions.edit(bookmark) },
-                        onLongClick = { tagActions.select(bookmark) },
+                        onLongClick = if (state.selectionMode) ({ tagActions.select(bookmark) }) else null,
                         selectionMode = state.selectionMode,
                         selected = bookmark.id in state.selectedIds,
                         onSelect = { tagActions.select(bookmark) },
-                        interactionBlocked = state.transferBusy || state.tagSaving,
+                        interactionBlocked = state.transferBusy || state.tagSaving || state.reorder != null,
                         browserName = browserLabel(bookmark.browserPackage, state.browsers),
+                        dragging = moving,
+                        dragState = drag,
+                        modifier = placement.semantics {
+                            stateDescription = position
+                            customActions = if (!canDrag) emptyList() else buildList {
+                                if (index > 0) add(CustomAccessibilityAction(upLabel) { moveAccessibly(index - 1) })
+                                if (index < displayed.lastIndex) add(CustomAccessibilityAction(downLabel) { moveAccessibly(index + 1) })
+                            }
+                        },
                     )
                 }
             }
@@ -421,7 +478,7 @@ private fun RefreshFeedback(state: HomeUiState, onClear: () -> Unit) {
                 ) {
                     Text(lastSummary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     ExpressiveIconButton(onClick = onClear) {
-                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.dismiss_refresh_summary))
+                        Icon(AppSymbols.Close, contentDescription = stringResource(R.string.dismiss_refresh_summary))
                     }
                 }
             }

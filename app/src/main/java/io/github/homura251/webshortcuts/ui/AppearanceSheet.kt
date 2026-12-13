@@ -23,15 +23,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.ui.components.ConnectedChoiceItem
 import io.github.homura251.webshortcuts.ui.components.ConnectedGroup
 import io.github.homura251.webshortcuts.ui.components.ConnectedSwitchItem
@@ -99,7 +91,7 @@ internal fun AppearanceContent(
             stringResource(R.string.appearance_title),
             onDismiss,
             supporting = stringResource(R.string.appearance_subtitle),
-            icon = Icons.Default.Palette,
+            icon = AppSymbols.Palette,
             dismissTag = "close_appearance",
         )
         TonalCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(AppSpacing.content)) {
@@ -152,7 +144,7 @@ internal fun AppearanceContent(
                             }
                             ExpressiveVisibility(selected) {
                                 Surface(shape = CircleShape, color = colors.primary, contentColor = colors.onPrimary) {
-                                    Icon(Icons.Default.Check, null, Modifier.padding(4.dp).size(16.dp))
+                                    Icon(AppSymbols.Check, null, Modifier.padding(4.dp).size(16.dp))
                                 }
                             }
                         }
@@ -179,7 +171,7 @@ internal fun AppearanceContent(
                 count = 1,
                 title = stringResource(R.string.dynamic_color_title),
                 supporting = stringResource(R.string.dynamic_color_description),
-                icon = Icons.Default.AutoAwesome,
+                icon = AppSymbols.AutoAwesome,
                 checked = preferences.dynamicColor,
                 onCheckedChange = { onChange(preferences.copy(dynamicColor = it)) },
                 modifier = Modifier.testTag("dynamic_color"),
@@ -197,9 +189,9 @@ internal fun AppearanceContent(
                         onClick = { onChange(preferences.copy(themeMode = mode)) },
                         modifier = Modifier.testTag("theme_${mode.name.lowercase()}"),
                         icon = when (mode) {
-                            ThemeMode.SYSTEM -> Icons.Default.SettingsBrightness
-                            ThemeMode.LIGHT -> Icons.Default.LightMode
-                            ThemeMode.DARK -> Icons.Default.DarkMode
+                            ThemeMode.SYSTEM -> AppSymbols.SettingsBrightness
+                            ThemeMode.LIGHT -> AppSymbols.LightMode
+                            ThemeMode.DARK -> AppSymbols.DarkMode
                         },
                     )
                 }
@@ -216,7 +208,7 @@ internal fun AppearanceContent(
                         selected = preferences.layoutMode == mode,
                         onClick = { onChange(preferences.copy(layoutMode = mode)) },
                         modifier = Modifier.testTag("layout_${mode.name.lowercase()}"),
-                        icon = if (mode == LayoutMode.LIST) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                        icon = if (mode == LayoutMode.LIST) AppSymbols.ViewList else AppSymbols.GridView,
                     )
                 }
             }

@@ -1,0 +1,20 @@
+<resources>
+    <string name="folders_title">文件夹</string>
+    <string name="folder_current">当前文件夹为「%1$s」，点按切换</string>
+    <string name="folder_multiple">已选 %1$d 个标签</string>
+    <string name="folder_search">搜索文件夹</string>
+    <string name="folder_search_create">搜索或新建文件夹</string>
+    <string name="folder_create">新建并选择「%1$s」</string>
+    <string name="folder_pending">确认导入后创建</string>
+    <string name="folder_clear">不指定文件夹</string>
+    <string name="folder_ungrouped">未分组</string>
+    <string name="folder_manage">新建或管理文件夹</string>
+    <string name="folder_manage_hint">文件夹与标签共用。同一条收藏可以放入多个文件夹。</string>
+    <string name="folder_import_hint">选择已有文件夹，或输入名称后点「新建并选择」。确认导入后才会创建。</string>
+    <string name="folder_invalid_name">名称应为 1–40 个字符，不能包含换行或控制字符。</string>
+    <string name="folder_no_match">没有匹配的文件夹</string>
+    <string name="folder_empty">「%1$s」里还没有收藏</string>
+    <string name="folder_empty_hint">在这里添加网站会自动放入此文件夹，也可以给已有收藏添加同名标签。</string>
+    <string name="folder_no_results">当前文件夹中没有符合条件的收藏</string>
+    <string name="folder_clear_search">清除搜索和来源筛选</string>
+</resources>

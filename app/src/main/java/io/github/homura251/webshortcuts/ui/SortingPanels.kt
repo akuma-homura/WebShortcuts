@@ -23,15 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Numbers
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,6 +64,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
@@ -99,6 +91,7 @@ data class SortActions(
     val move: (String, Int) -> Unit = { _, _ -> },
     val save: () -> Unit = {},
     val cancel: () -> Unit = {},
+    val beginDrag: (List<String>) -> Boolean = { false },
 )
 
 @Composable
@@ -168,10 +161,10 @@ internal fun ColumnScope.SortingContent(
                     }
                 ),
                 icon = when (field) {
-                    BookmarkSortField.CREATED_AT -> Icons.Default.Schedule
-                    BookmarkSortField.UPDATED_AT -> Icons.Default.History
-                    BookmarkSortField.TITLE -> Icons.Default.SortByAlpha
-                    BookmarkSortField.MANUAL -> Icons.Default.DragIndicator
+                    BookmarkSortField.CREATED_AT -> AppSymbols.Schedule
+                    BookmarkSortField.UPDATED_AT -> AppSymbols.History
+                    BookmarkSortField.TITLE -> AppSymbols.SortByAlpha
+                    BookmarkSortField.MANUAL -> AppSymbols.DragIndicator
                 },
                 selected = field == value.bookmarks,
                 enabled = enabled,
@@ -198,9 +191,9 @@ internal fun ColumnScope.SortingContent(
                     }
                 ),
                 icon = when (field) {
-                    TagSortField.NAME -> Icons.Default.SortByAlpha
-                    TagSortField.COUNT -> Icons.Default.Numbers
-                    TagSortField.MANUAL -> Icons.Default.DragIndicator
+                    TagSortField.NAME -> AppSymbols.SortByAlpha
+                    TagSortField.COUNT -> AppSymbols.Numbers
+                    TagSortField.MANUAL -> AppSymbols.DragIndicator
                 },
                 selected = field == value.tags,
                 enabled = enabled,
@@ -329,7 +322,7 @@ internal fun ReorderContent(
                 ),
                 navigationIcon = {
                     ExpressiveTonalIconButton(actions.cancel, enabled = !draft.saving, modifier = Modifier.testTag("cancel_reorder")) {
-                        Icon(Icons.Default.Close, stringResource(R.string.cancel))
+                        Icon(AppSymbols.Close, stringResource(R.string.cancel))
                     }
                 },
                 actions = {
@@ -557,7 +550,7 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
                             enabled = !draft.saving && draggedId == null,
                             modifier = Modifier.testTag("reorder_menu_$id"),
                         ) {
-                            Icon(Icons.Default.MoreVert, stringResource(R.string.organize_actions, title))
+                            Icon(AppSymbols.MoreVert, stringResource(R.string.organize_actions, title))
                         }
                         DropdownMenu(
                             expanded = menu,
@@ -581,7 +574,7 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
                     }
                     Box(Modifier.size(48.dp).testTag("reorder_drag_$id"), contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Default.DragHandle,
+                            AppSymbols.DragHandle,
                             stringResource(R.string.organize_drag, title),
                             tint = if (draft.saving) scheme.onSurface.copy(alpha = 0.38f) else scheme.onSurfaceVariant,
                         )

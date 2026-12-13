@@ -84,7 +84,9 @@ class TagTransferTest {
         val t = token()
         val preview = manager.prepareImport(Uri.fromFile(backup), t) {}
         assertEquals(2, preview.tagCount)
-        manager.commitImport(t, ImportMode.REPLACE, false) {}
+        assertTrue(preview.availableFolders.isEmpty())
+        assertEquals(preview, manager.previewImport(t, autoGroup = false, destinationFolder = "Ignored"))
+        manager.commitImport(t, ImportMode.REPLACE, false, autoGroup = false, destinationFolder = "Ignored") {}
         assertEquals(original.tags, repo.library.value.tags)
         assertEquals(original.bookmarks.single().tagIds, repo.find(item.id)!!.tagIds)
     }
@@ -163,6 +165,44 @@ class TagTransferTest {
         val text = File(context.cacheDir, "transfers/${exported.token}/export.html").readText()
         assertFalse(text.contains("TAGS="))
         assertFalse(text.contains(">Work<"))
+    }
+
+    @Test fun htmlDestinationSurvivesRegroupingAndReplaceDropsOnlyUnselectedFolders() = runBlocking {
+        val original = LibrarySnapshot(listOf(item), listOf(localTag, BookmarkTag("old", "Old")))
+        repo.replaceAll(original)
+        val html = File(context.cacheDir, "folders.html").apply {
+            writeText("<DL><DT><A HREF='https://one.test/'>One</A><DT><A HREF='https://two.test/'>Two</A></DL>")
+        }
+        val t = token()
+        val grouped = manager.prepareImport(Uri.fromFile(html), t, destinationFolder = " work ") {}
+        assertEquals(original.tags, grouped.availableFolders)
+        assertEquals(listOf("Work", "one.test", "two.test"), grouped.groupNames)
+        assertEquals(2, grouped.newTagCount)
+        val onlyTarget = manager.previewImport(t, autoGroup = false, destinationFolder = "Work")
+        assertEquals(listOf("Work"), onlyTarget.groupNames)
+        assertEquals(0, onlyTarget.newTagCount)
+        assertEquals(1, onlyTarget.tagCount)
+        assertEquals(original, repo.library.value)
+        manager.commitImport(t, ImportMode.REPLACE, false, autoGroup = false, destinationFolder = "Work") {}
+        val persisted = BookmarkRepository(context).librarySnapshot()
+        assertEquals(listOf(localTag), persisted.tags)
+        assertEquals(listOf("One", "Two"), persisted.bookmarks.map { it.title })
+        assertTrue(persisted.bookmarks.all { it.tagIds == setOf(localTag.id) })
+    }
+
+    @Test fun htmlDestinationIsResolvedAgainstLatestCatalogAtCommit() = runBlocking {
+        val html = File(context.cacheDir, "new-folder.html").apply {
+            writeText("<DL><DT><A HREF='https://new.test/'>New</A></DL>")
+        }
+        val t = token()
+        val preview = manager.prepareImport(Uri.fromFile(html), t, autoGroup = false, destinationFolder = "Work") {}
+        assertEquals(1, preview.newTagCount)
+        assertTrue(repo.library.value.tags.isEmpty())
+        val existing = repo.createTag("WORK")
+        val result = manager.commitImport(t, ImportMode.MERGE, false, autoGroup = false, destinationFolder = "Work") {}
+        assertEquals(0, result.addedTags)
+        assertEquals(listOf(existing), repo.library.value.tags)
+        assertEquals(setOf(existing.id), repo.snapshot().single().tagIds)
     }
 
     @Test fun htmlReplaceWithGroupingDisabledClearsCatalogAndPreviewReportsLocalTags() = runBlocking {
@@ -286,11 +326,52 @@ class TagTransferTest {
         assertTrue(runCatching { manager.commitImport(t, ImportMode.MERGE, false) {} }.isFailure)
         assertEquals(2000, repo.library.value.tags.size)
         assertTrue(repo.library.value.bookmarks.isEmpty())
+        val extra = manager.previewImport(t, autoGroup = false, destinationFolder = "Extra")
+        assertFalse(extra.canMerge)
+        assertTrue(extra.canReplace)
+        assertTrue(runCatching {
+            manager.commitImport(t, ImportMode.MERGE, false, autoGroup = false, destinationFolder = "Extra") {}
+        }.isFailure)
+        val existing = manager.previewImport(t, autoGroup = false, destinationFolder = "local 0")
+        assertTrue(existing.canMerge)
+        assertEquals(0, existing.newTagCount)
         val flat = manager.previewImport(t, autoGroup = false)
         assertTrue(flat.canMerge)
         manager.commitImport(t, ImportMode.MERGE, false, autoGroup = false) {}
         assertEquals(2000, repo.library.value.tags.size)
         assertTrue(repo.library.value.bookmarks.single().tagIds.isEmpty())
+    }
+
+    @Test fun tooManyAccountAssociationsDisableOnlyMergeUntilGroupingIsReduced() = runBlocking {
+        val original = LibrarySnapshot(List(200) { item.copy(id = "account-$it") }, listOf(localTag))
+        repo.replaceAll(original)
+        val html = File(context.cacheDir, "many-groups.html").apply {
+            writeText(buildString {
+                append("<DL>")
+                repeat(600) { append("<DT><H3>Group $it</H3><DL><DT><A HREF='https://local.test/'>Same</A></DL>") }
+                append("</DL>")
+            })
+        }
+        val t = token()
+        val grouped = manager.prepareImport(Uri.fromFile(html), t, destinationFolder = "Work") {}
+        assertEquals(601, grouped.mergedTagCount)
+        assertEquals(600, grouped.duplicateCount)
+        assertEquals(200, grouped.tagUpdatedCount)
+        assertTrue(grouped.mergeTooLarge)
+        assertFalse(grouped.canMerge)
+        assertTrue(grouped.canReplace)
+        assertTrue(runCatching {
+            manager.commitImport(t, ImportMode.MERGE, false, destinationFolder = "Work") {}
+        }.isFailure)
+        assertEquals(original, repo.library.value)
+        val reduced = manager.previewImport(t, autoGroup = false, destinationFolder = "Work")
+        assertTrue(reduced.canMerge)
+        assertFalse(reduced.mergeTooLarge)
+        assertEquals(0, reduced.tagUpdatedCount)
+        assertEquals(grouped, manager.previewImport(t, autoGroup = true, destinationFolder = "Work"))
+        manager.commitImport(t, ImportMode.REPLACE, false, destinationFolder = "Work") {}
+        assertEquals(601, repo.library.value.tags.size)
+        assertEquals(601, repo.snapshot().single().tagIds.size)
     }
 
     @Test fun failedHtmlMergeRollsBackAutomaticGroupsAndExistingBookmarkAssociations() = runBlocking {
@@ -302,12 +383,12 @@ class TagTransferTest {
                 "<DT><A HREF='https://new.test/'>New</A></DL></DL>")
         }
         val t = token()
-        manager.prepareImport(Uri.fromFile(html), t) {}
+        manager.prepareImport(Uri.fromFile(html), t, destinationFolder = "Staged") {}
         val file = File(context.filesDir, "bookmarks.json")
         val bytes = file.readBytes()
         val block = File(file.path + ".new").apply { mkdirs() }
         try {
-            assertTrue(runCatching { manager.commitImport(t, ImportMode.MERGE, false) {} }.isFailure)
+            assertTrue(runCatching { manager.commitImport(t, ImportMode.MERGE, false, destinationFolder = "Staged") {} }.isFailure)
             assertEquals(original, repo.library.value)
             assertArrayEquals(bytes, file.readBytes())
         } finally { block.deleteRecursively() }

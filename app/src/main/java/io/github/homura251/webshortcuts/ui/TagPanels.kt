@@ -18,11 +18,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
@@ -49,6 +44,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.LibraryOrdering
@@ -113,7 +109,7 @@ internal fun TagPanel(
                 .padding(start = AppSpacing.page, end = AppSpacing.page, bottom = AppSpacing.content),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.related),
         ) {
-            SheetHeader(title, onDismiss, icon = Icons.AutoMirrored.Filled.Label, dismissEnabled = canDismiss)
+            SheetHeader(title, onDismiss, icon = AppSymbols.Label, dismissEnabled = canDismiss)
             content()
         }
     }
@@ -338,7 +334,7 @@ internal fun ColumnScope.TagManagerContent(
             enabled = !state.tagSaving && !state.transferBusy && state.reorder == null,
             modifier = Modifier.testTag("open_tag_sort"),
         ) {
-            Icon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.sort_current, sortLabel(state.sorting, OrderTarget.TAGS)))
+            Icon(AppSymbols.Sort, stringResource(R.string.sort_current, sortLabel(state.sorting, OrderTarget.TAGS)))
         }
     }
     (validationError ?: state.tagError)?.let {
@@ -355,14 +351,14 @@ internal fun ColumnScope.TagManagerContent(
                 count = filteredTags.size,
                 title = tag.name,
                 supporting = stringResource(R.string.tag_bookmark_count, counts[tag.id] ?: 0),
-                icon = Icons.AutoMirrored.Filled.Label,
+                icon = AppSymbols.Label,
                 trailingContent = {
                     Row {
                         ExpressiveIconButton(onClick = { renameId = tag.id; renameName = tag.name }, enabled = !state.tagSaving) {
-                            Icon(Icons.Default.Edit, stringResource(R.string.rename_tag_name, tag.name))
+                            Icon(AppSymbols.Edit, stringResource(R.string.rename_tag_name, tag.name))
                         }
                         ExpressiveIconButton(onClick = { deleteId = tag.id }, enabled = !state.tagSaving) {
-                            Icon(Icons.Default.DeleteOutline, stringResource(R.string.delete_tag_name, tag.name))
+                            Icon(AppSymbols.DeleteOutline, stringResource(R.string.delete_tag_name, tag.name))
                         }
                     }
                 },

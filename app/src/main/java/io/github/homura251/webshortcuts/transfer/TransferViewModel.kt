@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import io.github.homura251.webshortcuts.WebShortcutsApplication
+import io.github.homura251.webshortcuts.data.LibraryTags
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -35,6 +36,8 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                 val mode = saved.get<String>("transfer.mode")?.let { runCatching { ImportMode.valueOf(it) }.getOrNull() } ?: ImportMode.MERGE
                 val restore = saved.get<Boolean>("transfer.appearance") ?: false
                 val autoGroup = saved.get<Boolean>("transfer.autoGroup") ?: true
+                val folder = saved.get<String>("transfer.destinationFolder")
+                val folderId = saved.get<String>("transfer.destinationId")
                 mutableState.value = TransferUiState(visible = true, phase = TransferPhase.READING, mode = mode, restoreAppearance = restore,
                     autoGroup = autoGroup,
                     progress = TransferProgress("正在恢复操作…"))
@@ -49,8 +52,19 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                                 setPhase(TransferPhase.PICK_EXPORT) // Do not launch a second picker after process recreation.
                             }
                             oldPhase in setOf(TransferPhase.PREVIEW, TransferPhase.GROUPING) -> {
-                                val preview = manager.restoreImport(token!!, autoGroup, ::progress)
-                                mutableState.update { it.copy(preview = preview) }
+                                val name = folder?.let { runCatching { LibraryTags.name(it) }.getOrNull() }
+                                val restored = manager.restoreImport(token!!, autoGroup, name, ::progress)
+                                val destination = restored.resolveDestination(name)
+                                // A folder that disappeared while the app was closed must not turn
+                                // into an implicit request to create a new folder under its old name.
+                                val stale = folder != null && restored.format == TransferFormat.BOOKMARKS_HTML &&
+                                    (name == null || folderId != null && restored.availableFolders.none {
+                                        it.id == folderId && it.name == destination
+                                    })
+                                val preview = if (stale) manager.previewImport(token!!, autoGroup).copy(
+                                    warnings = restored.warnings + "之前选择的文件夹已不可用，请重新选择。"
+                                ) else restored
+                                mutableState.update { it.copy(preview = preview, destinationFolder = if (stale) null else destination) }
                                 setPhase(TransferPhase.PREVIEW)
                             }
                             else -> fail(IllegalStateException("上次操作已中断，请重新选择文件；已保存的收藏保持有效"))
@@ -103,7 +117,7 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
             try {
                 discardPrepared()
                 token = UUID.randomUUID().toString()
-                mutableState.update { it.copy(mode = ImportMode.MERGE, restoreAppearance = false, autoGroup = true,
+                mutableState.update { it.copy(mode = ImportMode.MERGE, restoreAppearance = false, autoGroup = true, destinationFolder = null,
                     preview = null, message = null, warnings = emptyList()) }
                 setPhase(TransferPhase.READING)
                 val preview = manager.prepareImport(uri, token!!, progress = ::progress)
@@ -121,16 +135,31 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
         if (mutableState.value.phase == TransferPhase.PREVIEW) publish(mutableState.value.copy(restoreAppearance = restore))
     }
 
-    fun setAutoGroup(autoGroup: Boolean) {
+    fun setAutoGroup(autoGroup: Boolean) = updateGrouping(autoGroup, mutableState.value.destinationFolder)
+
+    fun setDestinationFolder(folder: String?) {
+        val current = mutableState.value
+        val preview = current.preview ?: return
+        val name = folder?.let { runCatching { LibraryTags.name(it) }.getOrNull() ?: return }
+        updateGrouping(current.autoGroup, preview.resolveDestination(name))
+    }
+
+    private fun ImportPreview.resolveDestination(name: String?): String? {
+        if (name == null || format != TransferFormat.BOOKMARKS_HTML || itemCount == 0) return null
+        val key = LibraryTags.key(name)
+        return availableFolders.firstOrNull { LibraryTags.key(it.name) == key }?.name ?: name
+    }
+
+    private fun updateGrouping(autoGroup: Boolean, destinationFolder: String?) {
         val current = mutableState.value
         if (current.phase != TransferPhase.PREVIEW || current.preview?.format != TransferFormat.BOOKMARKS_HTML ||
-            current.autoGroup == autoGroup || closing) return
+            (current.autoGroup == autoGroup && current.destinationFolder == destinationFolder) || closing) return
         val preparedToken = token ?: return
-        publish(current.copy(autoGroup = autoGroup, phase = TransferPhase.GROUPING,
+        publish(current.copy(autoGroup = autoGroup, destinationFolder = destinationFolder, phase = TransferPhase.GROUPING,
             progress = TransferProgress("正在更新分组预览…")))
         operation = viewModelScope.launch {
             try {
-                val preview = manager.previewImport(preparedToken, autoGroup)
+                val preview = manager.previewImport(preparedToken, autoGroup, destinationFolder)
                 mutableState.update { it.copy(preview = preview) }
                 setPhase(TransferPhase.PREVIEW)
             } catch (error: Exception) { handleFailure(error) }
@@ -140,16 +169,18 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
     fun commitImport() {
         val state = mutableState.value
         val preview = state.preview ?: return
-        if (state.phase != TransferPhase.PREVIEW ||
+        if (closing || state.phase != TransferPhase.PREVIEW ||
             !(if (state.mode == ImportMode.MERGE) preview.canMerge else preview.canReplace)) return
         val preparedToken = token ?: return
         setPhase(TransferPhase.COMMITTING)
         operation = viewModelScope.launch {
             try {
-                val result = manager.commitImport(preparedToken, state.mode, state.restoreAppearance, state.autoGroup, ::progress)
+                val result = manager.commitImport(preparedToken, state.mode, state.restoreAppearance,
+                    state.autoGroup, state.destinationFolder, ::progress)
                 val message = (if (result.replaced) "已恢复 ${result.imported} 条收藏" else "已新增 ${result.imported} 条收藏") +
                     (if (result.addedTags > 0) "，新增 ${result.addedTags} 个标签" else "") +
                     (if (result.tagUpdatedBookmarks > 0) "，为 ${result.tagUpdatedBookmarks} 条收藏补充标签" else "") +
+                    (state.destinationFolder?.let { "，网址已归入「$it」" } ?: "") +
                     "，跳过 ${result.skippedDuplicates} 条重复、${result.skippedInvalid} 条无效书签。"
                 runCatching { manager.discard(preparedToken) }
                 token = null
@@ -210,10 +241,14 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
     fun pickerFailed(error: Exception) = fail(error)
 
     fun restart() {
-        if (mutableState.value.working) return
+        if (closing || mutableState.value.working) return
+        // Retire the preview before deletion suspends, so its confirm button cannot commit it.
+        publish(TransferUiState(visible = true, phase = TransferPhase.READING, progress = TransferProgress("正在准备…")))
         operation = viewModelScope.launch {
-            discardPrepared()
-            publish(TransferUiState(visible = true))
+            try {
+                discardPrepared()
+                publish(TransferUiState(visible = true))
+            } catch (error: Exception) { handleFailure(error) }
         }
     }
 
@@ -254,6 +289,10 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
         saved["transfer.mode"] = current.mode.name
         saved["transfer.appearance"] = current.restoreAppearance
         saved["transfer.autoGroup"] = current.autoGroup
+        saved["transfer.destinationFolder"] = current.destinationFolder
+        saved["transfer.destinationId"] = current.destinationFolder?.let { name ->
+            current.preview?.availableFolders?.firstOrNull { it.name == name }?.id
+        }
     }
 
     override fun onCleared() {

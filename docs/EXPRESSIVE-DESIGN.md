@@ -1,10 +1,10 @@
 # Material 3 Expressive 设计契约
 
-本文件规定 WebShortcuts 的基础主题、表面色阶、组件场景边界与表达性动效规则。业务页面仅组合 `ui/components/ExpressiveComponents.kt` 中的集中封装组件，不自行定义圆角动画、边框、按钮变形或分段色值。
+本文件规定 WebShortcuts 的基础主题、表面色阶、组件场景边界与表达性动效规则。按主题、组件规则、动效、语义组件的顺序集中实现于 `core/designsystem/{theme,rules,motion,widget}`；既有 `ui/theme` 和 `ui/components/ExpressiveComponents.kt` 保留兼容入口并复用这些规则。新的文件夹与导入控件组合集中封装的组件，不在业务页面定义圆角动画、按钮变形或分段色值。
 
 ## 1. 官方实现与版本
 
-采用 `androidx.compose.material3:material3:1.5.0-rc01` 官方 Compose 实现，启用 `MaterialExpressiveTheme`、`MotionScheme.expressive()`、`MaterialShapes`、`SegmentedListItem`、`ContainedLoadingIndicator`、`LinearWavyProgressIndicator`、`IconButtonDefaults.shapes()` 与 `MediumExtendedFloatingActionButton`。实验性注解集中收敛在组件层内部，不向业务页面扩散。
+采用稳定版 `androidx.compose.material3:material3:1.5.0` 官方 Compose 实现，启用 `MaterialExpressiveTheme`、`MotionScheme.expressive()`、`MaterialShapes`、`ButtonGroup`、`ToggleButton`、`SegmentedListItem`、`ContainedLoadingIndicator`、`LinearWavyProgressIndicator`、`IconButtonDefaults.shapes()` 与 `MediumExtendedFloatingActionButton`。实验性注解集中收敛在组件层内部，不向业务页面扩散。全应用使用 `AppSymbols` 中的官方 Material Symbols Rounded 矢量路径，移除 `material-icons-extended` 依赖；来源及 Apache 2.0 许可随 APK 的 `assets/licenses/material-symbols.txt` 分发。
 
 ## 2. 统一基础主题与表面层级（`Theme.kt`）
 
@@ -18,7 +18,7 @@
 | `AppTheme.surfaces.elevated` | `surfaceContainerLowest` | `surfaceContainerHighest` | `ExpressiveAlertDialog`、裁切工作台模态窗 |
 | `AppTheme.surfaces.scrolledBar` | `surfaceContainerHigh` | `surfaceContainer` | 滚动吸顶后的 `TopAppBar` |
 
-字体保留系统字体与 CJK 回退，强化 `display` / `headline` / `titleLarge` 的 `Bold` 字重与微负字距（`-0.15sp` 至 `-0.5sp`），正文与辅助信息保持清晰易读，全量使用 `sp` 支持 200% 大字体无损缩放。
+字体保留系统字体与 CJK 回退，`display` / `headline` / `titleLarge` 使用 `SemiBold` 与微负字距（`-0.15sp` 至 `-0.5sp`）。`AppTypography` 定义全部 15 个 Emphasized 字阶，只提升字重，保持对应普通字阶的字号、行高与字距；每个卡片或区域仅强调一处标题/选中标签。全部保留系统 `sp` 缩放。`AppShapes` 提供 `largeIncreased=20dp`、`extraLargeIncreased=32dp`、`extraExtraLarge=48dp`；间距统一使用 `AppSpacing`。
 
 ## 3. 组件场景规则（`ExpressiveComponents.kt`）
 
@@ -26,20 +26,27 @@
 | --- | --- | --- |
 | 独立内容舞台、图标预览、文件说明、结果摘要、精确滑块 | `TonalCard` / `ExpressiveNoticeCard` | 默认使用 `surfaces.card`；支持 `inset` 内嵌层与 `accentTint` 图标动态微染色，严禁多层边框卡片套娃 |
 | 首页网站卡片（列表 / 双列网格） | `InteractiveTonalCard` | 统一管理按压微缩与圆角收拢、多选高亮、长按语义与内部独立菜单点击 |
-| 同组设置、打开浏览器、标签管理、排序与备份导出 | `ConnectedGroup` + `Connected*Item` | 封装官方 `SegmentedListItem`，首中尾圆角按 `index/count` 自动成型，前导图标配圆角柔和底座 |
-| 互斥筛选与模式切换（来源、图标模式、预览遮罩、比例、合并/替换、升降序） | `ExpressiveConnectedChoices` | 常态为连接式分段胶囊，选中舒展为完整胶囊；150% 以上大字体自动切换为 `FlowRow` |
+| 同组设置、打开浏览器、标签管理、排序与备份导出 | `ConnectedGroup` + `Connected*Item` | 封装官方 `SegmentedListItem`，首尾 24dp、中间 4dp、选中为胶囊；前导底座按外圆角减内边距计算 |
+| 互斥筛选与模式切换（来源、图标模式、预览遮罩、比例、合并/替换、升降序） | `AppConnectedChoices`（兼容 `ExpressiveConnectedChoices`） | 官方 `ButtonGroup` 和 `ToggleButton` 管理按压扩展与状态形状；每组至多 5 项，150% 以上大字体自动换行，保持单选语义 |
 | 多选与可移除标签筛选 | `ExpressiveFilterChip`、`ChoiceChipSurface` | 保留独立移除热区（≥ 48dp）与按压/选中形状响应 |
 | 主操作 / 次级操作 / 辅助操作 / 工具栏图标 | `ExpressiveButton`、`ExpressiveTonalButton`、`ExpressiveTextButton`、`ExpressiveIconButton`、`ExpressiveTonalIconButton`、`ExpressiveExtendedFab` | 全部接入官方 `shapes` 按压变形与弹簧显隐 |
 | 搜索与表单输入 | `ExpressiveSearchBar`、`ExpressiveTextField` | 统一胶囊搜索框焦点边框过渡与圆角内衬输入框 |
 | 弹窗、底部面板与主题徽章 | `ExpressiveModalSheet`、`SheetHeader`、`ExpressiveHeroEmblem`、`ExpressiveAlertDialog` | 底部面板统一 `canvas` 底色与胶囊拖拽条；徽章采用官方 `MaterialShapes.Cookie9Sided` |
 | 真实任务加载与进度反馈 | `ExpressiveLoading`、`ExpressiveProgressBar` | 封装 `ContainedLoadingIndicator` 与 `LinearWavyProgressIndicator`，仅在任务执行期间启用 |
+| 首页文件夹、导入目标、空目录 | `AppFolderButton`、`AppFolderPicker`、`AppFolderDestination`、`AppEmptyFolder` | 业务仅传入名称、目录、选择与回调；选择器可搜索、访问空目录、按需暂存新名称，列表惰性渲染至 2000 项 |
+| 导入主按钮、统计与辅助信息 | `AppImportButton`、`AppTransferText` | 用语义角色确定层级，不向业务暴露颜色、形状、字阶或动画参数 |
 
 ## 4. 表达性动效边界
 
 空间几何变化统一采用 `MaterialTheme.motionScheme.fastSpatialSpec()`；色彩与不透明度变化统一采用 `fastEffectsSpec()`，避免颜色超调闪烁。
 
 - **按压**：胶囊按钮与图标按钮使用官方 shape morph；`InteractiveTonalCard` 圆角收拢至 `16.dp` 并伴随 `0.986f` 触感微缩；分段胶囊收拢至 `10.dp`。
-- **选中**：连体列表保留官方选中过渡；分段胶囊从 `8.dp` 连接缝舒展为 `24.dp` 独立胶囊；多选卡片圆角扩展至 `30.dp` 并点亮主色描边；色板圆盘选中时变形为圆角方章并弹出勾选徽标。
+- **选中**：连体列表保留官方选中过渡与胶囊形状；连贯按钮组由官方 ToggleButton 状态形状和 ButtonGroup 宽度扩展共同响应；多选/拖动卡片使用 `tertiaryContainer` 层级；色板圆盘选中时变形为圆角方章并弹出勾选徽标。
+- **拖动**：`appBookmarkPlacement` 将跟手位移、抬起缩放与其他单元让位统一封装；位移跟随指针，缩放和让位使用空间弹簧，通过容器颜色与缩放表达抬起，不手写阴影造层级。
 - **加载与进度**：仅在读取、导入、抓取图标或提交备份时展示多边形形变加载器或波浪进度条，静止态零循环动画。
 - **弹层出现**：模态窗使用 `expressiveEntrance()` 轻微缩放与淡入进场，稳定后保持静止。
-- **系统无障碍**：全部动画基于 Compose 原生动画上下文，自动遵守系统 `MotionDurationScale`（含关闭动画模式），所有交互热区不低于 `48dp`。
+- **系统无障碍**：`motion/AppMotion.kt` 从 Compose 的 `MotionDurationScale` 读取系统动画比例；关闭动画时统一将空间弹簧降为 `snap()`，颜色/透明度继续使用效果弹簧并遵守系统比例。所有交互热区不低于 `48dp`。
+
+## 5. 实施范围
+
+本轮迁移了共享字阶/形状/间距、连贯选择、列表几何、拖动效果和全应用图标，新增文件夹组件与导入语义控件。既有业务页面的剩余布局仍经兼容入口使用原共享组件；本轮未重写全部历史页面为 `feature/*`。后续新增业务应直接组合 `core/designsystem/widget`，保持同一套主题、规则和动效策略。

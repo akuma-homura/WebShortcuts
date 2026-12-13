@@ -47,6 +47,79 @@ class TransferViewModelTest {
 
     @After fun tearDown() { stores.forEach(ViewModelStore::clear); Dispatchers.resetMain() }
 
+    @Test fun destinationRegroupingRejectsStaleActionsAndRestoresPendingNewFolder() = runBlocking {
+        val saved = SavedStateHandle()
+        val (first, owner) = vm(saved)
+        first.open(); await(first, TransferPhase.IDLE)
+        first.onImportPicked(Uri.fromFile(html())); await(first, TransferPhase.PREVIEW)
+        first.setAutoGroup(false); await(first, TransferPhase.PREVIEW)
+        val mutex = application.container.mutationMutex
+        mutex.lock()
+        val snapshot = try {
+            first.setDestinationFolder("  阅读  ")
+            assertEquals(TransferPhase.GROUPING, first.state.value.phase)
+            first.setDestinationFolder("Ignored")
+            first.commitImport()
+            assertEquals(TransferPhase.GROUPING, first.state.value.phase)
+            assertEquals("阅读", first.state.value.destinationFolder)
+            SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
+        } finally { mutex.unlock() }
+        owner.clear()
+        withTimeout(5000) { application.container.transferGate.busy.first { !it } }
+
+        val (restored, _) = vm(snapshot)
+        await(restored, TransferPhase.PREVIEW)
+        val selected = restored.state.value
+        assertFalse(selected.autoGroup)
+        assertEquals("阅读", selected.destinationFolder)
+        assertEquals(listOf("阅读"), selected.preview!!.groupNames)
+        restored.setDestinationFolder("a\nb")
+        restored.setDestinationFolder("  ")
+        restored.setDestinationFolder("a".repeat(41))
+        assertEquals(selected, restored.state.value)
+        restored.setAutoGroup(true); await(restored, TransferPhase.PREVIEW)
+        assertEquals(listOf("阅读", "example.test"), restored.state.value.preview!!.groupNames)
+        assertTrue(application.container.repository.library.value.tags.isEmpty())
+        restored.commitImport(); await(restored, TransferPhase.RESULT)
+        val library = application.container.repository.library.value
+        assertEquals(listOf("阅读", "example.test"), library.tags.map { it.name })
+        assertEquals(library.tags.map { it.id }.toSet(), library.bookmarks.single().tagIds)
+        restored.restart(); await(restored, TransferPhase.IDLE)
+        assertNull(restored.state.value.destinationFolder)
+        assertNull(snapshot.get<String>("transfer.destinationFolder"))
+    }
+
+    @Test fun replacedFolderAfterProcessDeathRequiresReselectionWithoutLosingPreparedSource() = runBlocking {
+        val repo = application.container.repository
+        val target = repo.createTag("Work")
+        val saved = SavedStateHandle()
+        val (first, owner) = vm(saved)
+        first.open(); await(first, TransferPhase.IDLE)
+        first.onImportPicked(Uri.fromFile(html())); await(first, TransferPhase.PREVIEW)
+        first.setDestinationFolder("  work "); await(first, TransferPhase.PREVIEW)
+        assertEquals("Work", first.state.value.destinationFolder)
+        assertEquals(target.id, saved.get<String>("transfer.destinationId"))
+        val snapshot = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
+        owner.clear()
+        withTimeout(5000) { application.container.transferGate.busy.first { !it } }
+        repo.deleteTag(target.id)
+        val replacement = repo.createTag("Work")
+
+        val (restored, _) = vm(snapshot)
+        await(restored, TransferPhase.PREVIEW)
+        assertNull(restored.state.value.destinationFolder)
+        val preview = restored.state.value.preview!!
+        assertEquals(listOf(replacement), preview.availableFolders)
+        assertTrue(preview.warnings.any { it.contains("重新选择") })
+        assertEquals(listOf("example.test"), preview.groupNames)
+        restored.setDestinationFolder("Work"); await(restored, TransferPhase.PREVIEW)
+        assertEquals(replacement.id, snapshot.get<String>("transfer.destinationId"))
+        restored.setDestinationFolder(null); await(restored, TransferPhase.PREVIEW)
+        assertNull(snapshot.get<String>("transfer.destinationId"))
+        assertTrue(restored.state.value.preview!!.warnings.isEmpty())
+        assertTrue(repo.snapshot().isEmpty())
+    }
+
     @Test fun preparedImportAndUserChoicesSurviveViewModelRecreation() = runBlocking {
         val saved = SavedStateHandle()
         val (first, owner) = vm(saved)

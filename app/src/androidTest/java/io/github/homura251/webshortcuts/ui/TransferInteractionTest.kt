@@ -11,6 +11,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.transfer.ImportMode
 import io.github.homura251.webshortcuts.transfer.ImportPreview
 import io.github.homura251.webshortcuts.transfer.TransferFormat
@@ -25,6 +27,27 @@ import org.junit.Test
 
 class TransferInteractionTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun importedUrlsCanChooseExistingOrNewFolderWithoutCommittingEarly() {
+        val folder = BookmarkTag("reading", "阅读")
+        val preview = ImportPreview(TransferFormat.BOOKMARKS_HTML, 2, 2, 0, 0, 0, false,
+            availableFolders = listOf(folder))
+        var state by mutableStateOf(TransferUiState(visible = true, phase = TransferPhase.PREVIEW, preview = preview))
+        val commits = AtomicInteger()
+        compose.setContent { WebShortcutsTheme(dynamicColor = false) {
+            TransferContent(state, onDestinationFolder = { state = state.copy(destinationFolder = it) },
+                onCommit = { commits.incrementAndGet() })
+        } }
+        compose.onNodeWithTag("import_destination_folder").performScrollTo().performClick()
+        compose.onNodeWithTag("folder_select_reading").performClick()
+        compose.onNodeWithTag("import_destination_folder").assertTextContains("阅读 · 应用到全部导入网址")
+        compose.onNodeWithTag("import_destination_folder").performClick()
+        compose.onNodeWithTag("folder_search").performTextInput("项目文档")
+        compose.onNodeWithTag("folder_create").performClick()
+        compose.runOnIdle { assertEquals("项目文档", state.destinationFolder); assertEquals(0, commits.get()) }
+        compose.onNodeWithTag("confirm_import").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, commits.get()) }
+    }
 
     @Test fun htmlAutoGroupingSwitchUpdatesThePreviewBeforeImportCanContinue() {
         val grouped = ImportPreview(TransferFormat.BOOKMARKS_HTML, 5, 3, 2, 0, 4, false,
@@ -58,6 +81,7 @@ class TransferInteractionTest {
             }
         }
         compose.onNodeWithTag("import_auto_group").assertDoesNotExist()
+        compose.onNodeWithTag("import_destination_folder").assertDoesNotExist()
         compose.onNodeWithTag("restore_appearance").performScrollTo().assertIsOff().performClick().assertIsOn()
         compose.onNodeWithTag("import_replace").performScrollTo().performClick()
         compose.onNodeWithTag("confirm_import").performScrollTo().performClick()
@@ -72,6 +96,8 @@ class TransferInteractionTest {
         compose.setContent { WebShortcutsTheme(dynamicColor = false) {
             TransferContent(state, onModeChange = { state = state.copy(mode = it) })
         } }
+        compose.onNodeWithTag("import_destination_folder").assertDoesNotExist()
+        compose.onNodeWithTag("import_auto_group").assertDoesNotExist()
         compose.onNodeWithTag("confirm_import").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("import_replace").performScrollTo().performClick()
         compose.onNodeWithTag("confirm_import").performScrollTo().assertIsNotEnabled()
