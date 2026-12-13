@@ -178,7 +178,11 @@ class FolderNavigationUiTest {
         ).selectPage(HomePage.FOLDERS).openFolder(FolderRoute("b"))
         showHome()
         compose.onNodeWithTag("folder_open_child").assertExists()
-        ids.forEach { id -> compose.onNodeWithTag("bookmark_card_$id").performScrollTo().assertIsDisplayed() }
+        ids.forEach { id ->
+            // A lazy grid need not compose an offscreen card until its stable key is requested.
+            compose.onNodeWithTag("bookmark_collection").performScrollToKey(id)
+            compose.onNodeWithTag("bookmark_card_$id").assertIsDisplayed()
+        }
     }
 
     @Test fun nestedFoldersReturnToTheirParentAndLabelsHaveASeparateManager() {
