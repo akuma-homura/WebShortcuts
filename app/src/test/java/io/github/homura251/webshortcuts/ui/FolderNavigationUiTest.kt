@@ -132,22 +132,28 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("bookmark_card_site-0").assertDoesNotExist()
     }
 
-    @Test fun createFolderKeepsFailedDraftAndOpensOnlyAfterTheSuccessfulWrite() {
+    // Robolectric can loop measuring a text field in a platform dialog above its default 320dp width.
+    // Keep only this dialog test at the default width. https://github.com/robolectric/robolectric/issues/8460
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h800dp")
+    fun createFolderKeepsFailedDraftAndOpensOnlyAfterTheSuccessfulWrite() {
         home = home.selectPage(HomePage.FOLDERS)
         showHome()
         compose.onNodeWithTag("add_folder").performClick()
-        compose.onNodeWithTag("folder_create_name").performTextInput("Research")
+        val name = compose.onNodeWithTag("folder_create_name")
+        name.assertIsFocused().performTextInput("Research")
         compose.onNodeWithTag("folder_create_confirm").performClick()
         compose.onNodeWithTag("folder_create_confirm").assertIsNotEnabled()
         compose.runOnIdle { home = home.copy(tagSaving = false, tagError = "保存失败") }
         compose.onNodeWithTag("folder_create_error").assertTextContains("保存失败")
-        compose.onNodeWithTag("folder_create_name").assertTextContains("Research")
-        compose.onNodeWithTag("folder_create_confirm").performClick()
+        name.assertTextContains("Research").performClick().assertIsFocused()
+        name.performImeAction()
+        compose.onNodeWithTag("folder_create_confirm").assertIsNotEnabled()
         // The repository may emit its updated catalog before the write callback clears the draft.
         compose.runOnIdle { home = home.copy(tags = home.tags + BookmarkTag("research", "Research")) }
-        compose.onNodeWithTag("folder_create_name").assertExists()
+        name.assertExists()
         compose.runOnIdle { home = home.copy(newTagName = "", tagSaving = false) }
-        compose.onNodeWithTag("folder_create_name").assertDoesNotExist()
+        name.assertDoesNotExist()
         compose.onAllNodesWithTag("library_title").assertAny(hasText("Research"))
         assertEquals(TagFilter(setOf("research")), home.folder)
     }
