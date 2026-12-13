@@ -7,7 +7,7 @@ import io.github.homura251.webshortcuts.icons.CropRect
 
 /** Pure serialization, kept separate from Android I/O for deterministic migration tests. */
 object BookmarkCodec {
-    const val SCHEMA_VERSION = 5
+    const val SCHEMA_VERSION = 6
     const val MAX_BOOKMARKS = 2000
     const val MAX_JSON_BYTES = 4 * 1024 * 1024
     private val iconPath = Regex("icons/(auto|custom)/[a-zA-Z0-9._-]+\\.(webp|png)")
@@ -48,11 +48,17 @@ object BookmarkCodec {
                 put("createdAt", item.createdAt)
                 put("updatedAt", item.updatedAt)
                 put("tagIds", JSONArray(item.tagIds.sorted()))
+                item.folderId?.let { put("folderId", it) }
             })
         }
         val tags = JSONArray()
         library.tags.forEach { tags.put(JSONObject().put("id", it.id).put("name", it.name)) }
-        return JSONObject().put("schemaVersion", SCHEMA_VERSION).put("bookmarks", records).put("tags", tags).toString()
+        val folders = JSONArray()
+        library.folders.forEach {
+            folders.put(JSONObject().put("id", it.id).put("name", it.name).put("parentId", it.parentId ?: JSONObject.NULL))
+        }
+        return JSONObject().put("schemaVersion", SCHEMA_VERSION).put("bookmarks", records)
+            .put("tags", tags).put("folders", folders).toString()
     }
 
     fun decode(json: String): List<BookmarkItem> = decodeLibrary(json).bookmarks
@@ -62,6 +68,7 @@ object BookmarkCodec {
         require(trimmed.isNotEmpty()) { "收藏数据为空或已损坏" }
         var version = 1
         var tags = emptyList<BookmarkTag>()
+        var folders = emptyList<BookmarkFolder>()
         val records = if (trimmed.startsWith('[')) JSONArray(trimmed) else {
             val root = JSONObject(trimmed)
             version = root.optInt("schemaVersion", 1)
@@ -71,6 +78,14 @@ object BookmarkCodec {
                 require(catalog.length() <= LibraryTags.MAX_TAGS) { "标签数量超过支持的上限" }
                 tags = (0 until catalog.length()).map { i -> catalog.getJSONObject(i).let {
                     BookmarkTag(it.getString("id"), it.getString("name"))
+                } }
+            }
+            // Older versions only stored tags. No name or association can establish folder ownership.
+            if (version >= 6) {
+                val catalog = root.getJSONArray("folders")
+                require(catalog.length() <= LibraryFolders.MAX_FOLDERS) { "文件夹数量超过支持的上限" }
+                folders = (0 until catalog.length()).map { i -> catalog.getJSONObject(i).let {
+                    BookmarkFolder(it.folderString("id"), it.folderString("name"), it.folderReference("parentId"))
                 } }
             }
             root.getJSONArray("bookmarks")
@@ -123,12 +138,14 @@ object BookmarkCodec {
                     require(values.toSet().size == values.size) { "收藏标签重复" }
                     values.toSet()
                 },
+                folderId = if (version >= 6) record.folderReference("folderId") else null,
             ).also(::validate)
         }
-        return LibrarySnapshot(items, tags).also(::validate)
+        return LibrarySnapshot(items, tags, folders).also(::validate)
     }
 
     fun validate(library: LibrarySnapshot) {
+        LibraryFolders.validate(library)
         require(library.tags.size <= LibraryTags.MAX_TAGS) { "标签数量超过支持的上限" }
         require(library.tags.map { it.id }.toSet().size == library.tags.size) { "标签 ID 重复" }
         require(library.tags.map { LibraryTags.key(it.name) }.toSet().size == library.tags.size) { "标签名称重复" }
@@ -174,6 +191,14 @@ object BookmarkCodec {
     private fun isSafeOriginalPath(value: String) = originalPath.matches(value)
     private fun JSONObject.nullableString(name: String): String? =
         if (!has(name) || isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
+
+    // Android's getString coerces numbers and objects. A malformed reference must never
+    // silently turn into an unfiled bookmark, a root folder or another folder's ID.
+    private fun JSONObject.folderString(name: String): String =
+        opt(name) as? String ?: throw IllegalArgumentException("文件夹数据格式无效")
+
+    private fun JSONObject.folderReference(name: String): String? =
+        if (!has(name) || isNull(name)) null else folderString(name)
 
     private object URIHostFallback {
         fun host(url: String): String = runCatching { java.net.URI(url).host }.getOrNull() ?: "网站"

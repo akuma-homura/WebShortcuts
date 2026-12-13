@@ -65,6 +65,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
+import io.github.homura251.webshortcuts.data.FolderSortField
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
@@ -101,6 +103,10 @@ internal fun sortLabel(value: LibrarySortPreferences, target: OrderTarget): Stri
         BookmarkSortField.UPDATED_AT -> if (value.bookmarkDirection == SortDirection.DESCENDING) R.string.sort_recent_update else R.string.sort_old_update
         BookmarkSortField.TITLE -> if (value.bookmarkDirection == SortDirection.ASCENDING) R.string.sort_name_ascending else R.string.sort_name_descending
         BookmarkSortField.MANUAL -> R.string.sort_manual
+    } else if (target == OrderTarget.FOLDERS) when (value.folders) {
+        FolderSortField.NAME -> if (value.folderDirection == SortDirection.ASCENDING) R.string.sort_name_ascending else R.string.sort_name_descending
+        FolderSortField.COUNT -> if (value.folderDirection == SortDirection.DESCENDING) R.string.sort_count_descending else R.string.sort_count_ascending
+        FolderSortField.MANUAL -> R.string.sort_manual
     } else when (value.tags) {
         TagSortField.NAME -> if (value.tagDirection == SortDirection.ASCENDING) R.string.sort_name_ascending else R.string.sort_name_descending
         TagSortField.COUNT -> if (value.tagDirection == SortDirection.DESCENDING) R.string.sort_count_descending else R.string.sort_count_ascending
@@ -110,16 +116,22 @@ internal fun sortLabel(value: LibrarySortPreferences, target: OrderTarget): Stri
 
 @Composable
 internal fun SortingSheet(home: HomeUiState, target: OrderTarget, query: String, onDismiss: () -> Unit, actions: SortActions) {
-    TagPanel(stringResource(if (target == OrderTarget.BOOKMARKS) R.string.sort_bookmarks else R.string.sort_tags), onDismiss) {
-        val available = !home.loading && home.error == null && !home.transferBusy && !home.selectionMode && !home.tagSaving
+    TagPanel(stringResource(when (target) {
+        OrderTarget.BOOKMARKS -> R.string.sort_bookmarks
+        OrderTarget.FOLDERS -> R.string.sort_folders
+        OrderTarget.TAGS -> R.string.sort_tags
+    }), onDismiss) {
+        val available = !home.loading && home.error == null && !home.transferBusy && !home.selectionMode && !home.tagSaving && !home.folderSaving
         val count = if (target == OrderTarget.BOOKMARKS) {
             LibraryTags.filter(home.bookmarks, home.tags, home.query, home.tagFilter).count {
-                when (home.sourceFilter) {
+                (home.activeFolder == null || it.folderId == home.activeFolder?.id) && when (home.sourceFilter) {
                     SourceFilter.ALL -> true
                     SourceFilter.WEB -> !it.isLocal
                     SourceFilter.LOCAL -> it.isLocal
                 }
             }
+        } else if (target == OrderTarget.FOLDERS) {
+            visibleFolders(home.folders, home.activeFolder, query).size
         } else {
             home.tags.count { it.name.contains(query.trim(), true) }
         }
@@ -138,8 +150,17 @@ internal fun ColumnScope.SortingContent(
     canOrganize: Boolean = true,
 ) {
     val bookmarks = target == OrderTarget.BOOKMARKS
-    val manual = if (bookmarks) value.bookmarks == BookmarkSortField.MANUAL else value.tags == TagSortField.MANUAL
-    val direction = if (bookmarks) value.bookmarkDirection else value.tagDirection
+    val folders = target == OrderTarget.FOLDERS
+    val manual = when (target) {
+        OrderTarget.BOOKMARKS -> value.bookmarks == BookmarkSortField.MANUAL
+        OrderTarget.FOLDERS -> value.folders == FolderSortField.MANUAL
+        OrderTarget.TAGS -> value.tags == TagSortField.MANUAL
+    }
+    val direction = when (target) {
+        OrderTarget.BOOKMARKS -> value.bookmarkDirection
+        OrderTarget.FOLDERS -> value.folderDirection
+        OrderTarget.TAGS -> value.tagDirection
+    }
     Text(
         stringResource(R.string.sort_local_hint),
         style = MaterialTheme.typography.bodySmall,
@@ -179,6 +200,28 @@ internal fun ColumnScope.SortingContent(
                         else if (field == BookmarkSortField.TITLE) SortDirection.ASCENDING else SortDirection.DESCENDING,
                     )
                 )
+            }
+        } else if (folders) items(FolderSortField.entries.size) { index ->
+            val field = FolderSortField.entries[index]
+            SortChoice(
+                label = stringResource(when (field) {
+                    FolderSortField.NAME -> R.string.sort_name
+                    FolderSortField.COUNT -> R.string.sort_count
+                    FolderSortField.MANUAL -> R.string.sort_manual
+                }),
+                icon = when (field) {
+                    FolderSortField.NAME -> AppSymbols.SortByAlpha
+                    FolderSortField.COUNT -> AppSymbols.Numbers
+                    FolderSortField.MANUAL -> AppSymbols.DragIndicator
+                },
+                selected = field == value.folders, enabled = enabled,
+                key = "sort_folders_${field.name}", index = index, count = FolderSortField.entries.size,
+            ) {
+                onChange(value.copy(
+                    folders = field,
+                    folderDirection = if (field == value.folders) value.folderDirection
+                        else if (field == FolderSortField.NAME) SortDirection.ASCENDING else SortDirection.DESCENDING,
+                ))
             }
         } else items(TagSortField.entries.size) { index ->
             val field = TagSortField.entries[index]
@@ -223,7 +266,11 @@ internal fun ColumnScope.SortingContent(
                         },
                         selected = direction,
                         onSelect = { next ->
-                            onChange(if (bookmarks) value.copy(bookmarkDirection = next) else value.copy(tagDirection = next))
+                            onChange(when (target) {
+                                OrderTarget.BOOKMARKS -> value.copy(bookmarkDirection = next)
+                                OrderTarget.FOLDERS -> value.copy(folderDirection = next)
+                                OrderTarget.TAGS -> value.copy(tagDirection = next)
+                            })
                         },
                         enabled = enabled,
                         fillWidth = true,
@@ -232,10 +279,10 @@ internal fun ColumnScope.SortingContent(
                 }
             }
         }
-        if ((bookmarks && value.bookmarks == BookmarkSortField.UPDATED_AT) || (!bookmarks && value.tags == TagSortField.COUNT)) {
+        if ((bookmarks && value.bookmarks == BookmarkSortField.UPDATED_AT) || (folders && value.folders == FolderSortField.COUNT) || (target == OrderTarget.TAGS && value.tags == TagSortField.COUNT)) {
             item {
                 Text(
-                    stringResource(if (bookmarks) R.string.sort_updated_hint else R.string.sort_count_hint),
+                    stringResource(if (bookmarks) R.string.sort_updated_hint else if (folders) R.string.folder_sort_count_hint else R.string.sort_count_hint),
                     modifier = Modifier.padding(top = 4.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -310,7 +357,11 @@ internal fun ReorderContent(
             TopAppBar(
                 title = {
                     Text(
-                        stringResource(if (draft.target == OrderTarget.BOOKMARKS) R.string.organize_bookmarks else R.string.organize_tags),
+                        stringResource(when (draft.target) {
+                            OrderTarget.BOOKMARKS -> R.string.organize_bookmarks
+                            OrderTarget.FOLDERS -> R.string.organize_folders
+                            OrderTarget.TAGS -> R.string.organize_tags
+                        }),
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -336,7 +387,7 @@ internal fun ReorderContent(
         Column(Modifier.padding(padding).consumeWindowInsets(padding).widthIn(max = AppSpacing.contentMaxWidth).fillMaxSize()) {
             Text(
                 stringResource(
-                    if (draft.query.isNotBlank() || draft.filter.active || draft.sourceFilter != SourceFilter.ALL) {
+                    if (draft.query.isNotBlank() || draft.filter.active || draft.sourceFilter != SourceFilter.ALL || draft.folder != null) {
                         R.string.organize_filtered_hint
                     } else {
                         R.string.organize_hint
@@ -377,7 +428,11 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
     val sortingBookmarks = draft.target == OrderTarget.BOOKMARKS
     val bookmarks = remember(home.bookmarks) { home.bookmarks.associateBy { it.id } }
     val tags = remember(home.tags) { home.tags.associateBy { it.id } }
-    val counts = remember(home.bookmarks) { LibraryOrdering.tagCounts(home.bookmarks) }
+    val folderPaths = remember(home.folders) { LibraryFolders.displayPaths(home.folders) }
+    val counts = remember(home.bookmarks, draft.target) {
+        if (draft.target == OrderTarget.FOLDERS) LibraryOrdering.folderCounts(home.bookmarks)
+        else LibraryOrdering.tagCounts(home.bookmarks)
+    }
     val surfaces = AppTheme.surfaces
     val scheme = MaterialTheme.colorScheme
 
@@ -473,7 +528,9 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
     ) {
         itemsIndexed(draft.orderedIds, key = { _, id -> id }) { index, id ->
             val bookmark = if (sortingBookmarks) bookmarks[id] else null
-            val title = if (sortingBookmarks) bookmark?.title.orEmpty() else tags[id]?.name.orEmpty()
+            val title = if (sortingBookmarks) bookmark?.title.orEmpty()
+            else if (draft.target == OrderTarget.FOLDERS) folderPaths[id].orEmpty()
+            else tags[id]?.name.orEmpty()
             val subtitle = if (sortingBookmarks) bookmark?.url.orEmpty()
             else stringResource(R.string.tag_bookmark_count, counts[id] ?: 0)
             val up = stringResource(R.string.organize_up)

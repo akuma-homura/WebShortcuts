@@ -3,28 +3,36 @@ package io.github.homura251.webshortcuts.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderIndex
-import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.LibraryOrdering
-import io.github.homura251.webshortcuts.data.TagFilter
+
+data class FolderActions(
+    val nameChange: (String) -> Unit = {},
+    val create: (String, String?) -> Unit = { _, _ -> },
+    val rename: (String, String) -> Unit = { _, _ -> },
+    val delete: (String) -> Unit = {},
+    val moveSelected: (String?) -> Unit = {},
+    val editorFolder: (String?) -> Unit = {},
+)
 
 @Composable
 internal fun FolderPage(
     state: HomeUiState,
-    orderedTags: List<BookmarkTag>,
+    orderedFolders: List<BookmarkFolder>,
     onFolderQueryChange: (String) -> Unit,
-    onOpenFolder: (TagFilter) -> Unit,
+    onOpenFolder: (FolderRoute) -> Unit,
     onManage: () -> Unit,
     onShowSorting: (String) -> Unit,
     onCreate: () -> Unit = onManage,
 ) {
     AppFolderIndex(
-        folders = orderedTags,
-        counts = remember(state.bookmarks) { LibraryOrdering.tagCounts(state.bookmarks) },
-        ungroupedCount = remember(state.bookmarks) { state.bookmarks.count { it.tagIds.isEmpty() } },
+        folders = orderedFolders,
+        counts = remember(state.bookmarks) { LibraryOrdering.folderCounts(state.bookmarks) },
+        ungroupedCount = remember(state.bookmarks) { state.bookmarks.count { it.folderId == null } },
         query = state.folderQuery,
         onQueryChange = onFolderQueryChange,
-        onOpen = { id -> onOpenFolder(TagFilter(setOf(id))) },
-        onUngrouped = { onOpenFolder(TagFilter(untagged = true)) },
+        onOpen = { id -> onOpenFolder(FolderRoute(id)) },
+        onUngrouped = { onOpenFolder(FolderRoute()) },
         enabled = state.canNavigate,
         onManage = onManage,
         onSort = { onShowSorting(state.folderQuery) },

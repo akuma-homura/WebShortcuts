@@ -6,7 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import io.github.homura251.webshortcuts.WebShortcutsApplication
-import io.github.homura251.webshortcuts.data.LibraryTags
+import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -38,6 +39,8 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                 val autoGroup = saved.get<Boolean>("transfer.autoGroup") ?: true
                 val folder = saved.get<String>("transfer.destinationFolder")
                 val folderId = saved.get<String>("transfer.destinationId")
+                val parentId = saved.get<String>("transfer.destinationParentId")
+                val kind = saved.get<String>("transfer.destinationKind")
                 mutableState.value = TransferUiState(visible = true, phase = TransferPhase.READING, mode = mode, restoreAppearance = restore,
                     autoGroup = autoGroup,
                     progress = TransferProgress("正在恢复操作…"))
@@ -52,19 +55,25 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                                 setPhase(TransferPhase.PICK_EXPORT) // Do not launch a second picker after process recreation.
                             }
                             oldPhase in setOf(TransferPhase.PREVIEW, TransferPhase.GROUPING) -> {
-                                val name = folder?.let { runCatching { LibraryTags.name(it) }.getOrNull() }
-                                val restored = manager.restoreImport(token!!, autoGroup, name, ::progress)
-                                val destination = restored.resolveDestination(name)
-                                // A folder that disappeared while the app was closed must not turn
-                                // into an implicit request to create a new folder under its old name.
-                                val stale = folder != null && restored.format == TransferFormat.BOOKMARKS_HTML &&
-                                    (name == null || folderId != null && restored.availableFolders.none {
-                                        it.id == folderId && it.name == destination
-                                    })
-                                val preview = if (stale) manager.previewImport(token!!, autoGroup).copy(
-                                    warnings = restored.warnings + "之前选择的文件夹已不可用，请重新选择。"
-                                ) else restored
-                                mutableState.update { it.copy(preview = preview, destinationFolder = if (stale) null else destination) }
+                                val restored = manager.restoreImport(token!!, autoGroup, progress = ::progress)
+                                // A legacy tag selection or a deleted folder is never a
+                                // request to create a replacement, even if the old name is available.
+                                val choice = when {
+                                    kind == "existing" && folderId != null && restored.availableFolders.any {
+                                        it.id == folderId && it.parentId == parentId
+                                    } -> FolderDestination.Existing(folderId)
+                                    kind == "new" && folder != null -> FolderDestination.New(folder, parentId)
+                                    else -> null
+                                }
+                                val destination = choice?.let { restored.resolveDestination(it) }
+                                val preview = when {
+                                    destination != null -> manager.previewImport(token!!, autoGroup, destination)
+                                    folder != null && restored.format == TransferFormat.BOOKMARKS_HTML -> restored.copy(
+                                        warnings = restored.warnings + "之前选择的文件夹已不可用，请重新选择。"
+                                    )
+                                    else -> restored
+                                }
+                                mutableState.update { it.copy(preview = preview, destinationFolder = destination) }
                                 setPhase(TransferPhase.PREVIEW)
                             }
                             else -> fail(IllegalStateException("上次操作已中断，请重新选择文件；已保存的收藏保持有效"))
@@ -137,20 +146,28 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
 
     fun setAutoGroup(autoGroup: Boolean) = updateGrouping(autoGroup, mutableState.value.destinationFolder)
 
-    fun setDestinationFolder(folder: String?) {
+    fun setDestinationFolder(folder: FolderDestination?) {
         val current = mutableState.value
         val preview = current.preview ?: return
-        val name = folder?.let { runCatching { LibraryTags.name(it) }.getOrNull() ?: return }
-        updateGrouping(current.autoGroup, preview.resolveDestination(name))
+        val resolved = if (folder == null) null else preview.resolveDestination(folder) ?: return
+        updateGrouping(current.autoGroup, resolved)
     }
 
-    private fun ImportPreview.resolveDestination(name: String?): String? {
-        if (name == null || format != TransferFormat.BOOKMARKS_HTML || itemCount == 0) return null
-        val key = LibraryTags.key(name)
-        return availableFolders.firstOrNull { LibraryTags.key(it.name) == key }?.name ?: name
+    private fun ImportPreview.resolveDestination(choice: FolderDestination): FolderDestination? {
+        if (format != TransferFormat.BOOKMARKS_HTML || itemCount == 0) return null
+        return when (choice) {
+            is FolderDestination.Existing -> choice.takeIf { availableFolders.any { it.id == choice.id } }
+            is FolderDestination.New -> {
+                if (choice.parentId != null && availableFolders.none { it.id == choice.parentId }) return null
+                val name = runCatching { LibraryFolders.name(choice.name) }.getOrNull() ?: return null
+                availableFolders.firstOrNull {
+                    it.parentId == choice.parentId && LibraryFolders.key(it.name) == LibraryFolders.key(name)
+                }?.let { FolderDestination.Existing(it.id) } ?: choice.copy(name = name)
+            }
+        }
     }
 
-    private fun updateGrouping(autoGroup: Boolean, destinationFolder: String?) {
+    private fun updateGrouping(autoGroup: Boolean, destinationFolder: FolderDestination?) {
         val current = mutableState.value
         if (current.phase != TransferPhase.PREVIEW || current.preview?.format != TransferFormat.BOOKMARKS_HTML ||
             (current.autoGroup == autoGroup && current.destinationFolder == destinationFolder) || closing) return
@@ -180,7 +197,7 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                 val message = (if (result.replaced) "已恢复 ${result.imported} 条收藏" else "已新增 ${result.imported} 条收藏") +
                     (if (result.addedTags > 0) "，新增 ${result.addedTags} 个标签" else "") +
                     (if (result.tagUpdatedBookmarks > 0) "，为 ${result.tagUpdatedBookmarks} 条收藏补充标签" else "") +
-                    (state.destinationFolder?.let { "，网址已归入「$it」" } ?: "") +
+                    (if (result.addedFolders > 0) "，新增 ${result.addedFolders} 个文件夹" else "") +
                     "，跳过 ${result.skippedDuplicates} 条重复、${result.skippedInvalid} 条无效书签。"
                 runCatching { manager.discard(preparedToken) }
                 token = null
@@ -231,7 +248,7 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                     warnings = buildList {
                         if (result.missingImages > 0) add("${result.missingImages} 份图像不可读取，备份保留了收藏及可用图片")
                         if (result.skippedLocalFiles > 0) add("HTML 书签不包含 ${result.skippedLocalFiles} 个本地网页，请用 ZIP 完整备份保存离线文件")
-                        if (result.format == TransferFormat.BOOKMARKS_HTML) add("HTML 书签不保存浏览器选择；多账号设置请使用 ZIP 完整备份")
+                        if (result.format == TransferFormat.BOOKMARKS_HTML) add("HTML 书签保留文件夹和在线网址。标签与浏览器设置请用 ZIP 完整备份。")
                     }) }
                 setPhase(TransferPhase.RESULT)
             } catch (error: Exception) { handleFailure(error) }
@@ -289,9 +306,18 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
         saved["transfer.mode"] = current.mode.name
         saved["transfer.appearance"] = current.restoreAppearance
         saved["transfer.autoGroup"] = current.autoGroup
-        saved["transfer.destinationFolder"] = current.destinationFolder
-        saved["transfer.destinationId"] = current.destinationFolder?.let { name ->
-            current.preview?.availableFolders?.firstOrNull { it.name == name }?.id
+        val choice = current.destinationFolder
+        val existing = (choice as? FolderDestination.Existing)?.let { selected ->
+            current.preview?.availableFolders?.firstOrNull { it.id == selected.id }
+        }
+        val pending = choice as? FolderDestination.New
+        saved["transfer.destinationFolder"] = existing?.name ?: pending?.name
+        saved["transfer.destinationId"] = existing?.id
+        saved["transfer.destinationParentId"] = existing?.parentId ?: pending?.parentId
+        saved["transfer.destinationKind"] = when (choice) {
+            is FolderDestination.Existing -> "existing"
+            is FolderDestination.New -> "new"
+            null -> null
         }
     }
 

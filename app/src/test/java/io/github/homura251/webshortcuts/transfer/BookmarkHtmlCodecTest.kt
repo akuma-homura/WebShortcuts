@@ -1,7 +1,9 @@
 package io.github.homura251.webshortcuts.transfer
 
 import io.github.homura251.webshortcuts.data.BookmarkCodec
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import java.nio.charset.Charset
 import org.junit.Assert.*
 import org.junit.Test
@@ -21,8 +23,9 @@ class BookmarkHtmlCodecTest {
         assertEquals("https://example.com/", result.items.first().url)
         assertEquals(2, result.items.map { it.id }.toSet().size)
         assertTrue(result.items.all { it.autoImagePath == null && it.lastFetchedAt == null })
-        assertEquals(listOf("Folder"), result.tags.map { it.name })
-        assertTrue(result.items.all { it.tagIds == setOf(result.tags.single().id) })
+        assertEquals(listOf("Folder"), result.folders.map { it.name })
+        assertTrue(result.tags.isEmpty())
+        assertTrue(result.items.all { it.tagIds.isEmpty() && it.folderId == result.folders.single().id })
     }
 
     @Test fun nestedFolderPathsSurviveOmittedDtClosingTagsWithoutLeakingToSiblings() {
@@ -37,12 +40,12 @@ class BookmarkHtmlCodecTest {
             <DT><H3>阅读</H3><DL><p><DT><A HREF='https://reading.test/'>阅读</A></DL><p>
             <DT><A HREF='https://root.test/'>根目录</A>
         """)
-        assertEquals(listOf("工作", "工作 / 文档 & 参考", "阅读", "root.test"), result.tags.map { it.name })
-        assertEquals(setOf("工作"), tagNames(result, "工作首页"))
-        assertEquals(setOf("工作 / 文档 & 参考"), tagNames(result, "文档 首页"))
-        assertEquals(setOf("工作"), tagNames(result, "目录之后"))
-        assertEquals(setOf("阅读"), tagNames(result, "阅读"))
-        assertEquals(setOf("root.test"), tagNames(result, "根目录"))
+        assertEquals(listOf("工作", "文档 & 参考", "阅读", "root.test"), result.folders.map { it.name })
+        assertEquals("工作", folderPath(result, "工作首页"))
+        assertEquals("工作 / 文档 & 参考", folderPath(result, "文档 首页"))
+        assertEquals("工作", folderPath(result, "目录之后"))
+        assertEquals("阅读", folderPath(result, "阅读"))
+        assertEquals("root.test", folderPath(result, "根目录"))
     }
 
     @Test fun foldersAlsoWorkWhenDtClosesBeforeTheChildList() {
@@ -53,12 +56,12 @@ class BookmarkHtmlCodecTest {
             </DL>
             <DT><A HREF='https://root.test/'>Root</A></DT>
         """)
-        assertEquals(setOf("Work / Docs"), tagNames(result, "Docs"))
-        assertEquals(setOf("Work"), tagNames(result, "Work"))
-        assertEquals(setOf("root.test"), tagNames(result, "Root"))
+        assertEquals("Work / Docs", folderPath(result, "Docs"))
+        assertEquals("Work", folderPath(result, "Work"))
+        assertEquals("root.test", folderPath(result, "Root"))
     }
 
-    @Test fun duplicateUrlsUnionFolderMembershipsAndPreserveTheFirstBookmark() {
+    @Test fun duplicateUrlsPreserveTheFirstValidBookmarkAndItsSingleFolder() {
         val result = parse("""
             <DT><H3>Work</H3><DL><DT><A HREF='https://example.com/' ADD_DATE='7'>First</A></DL>
             <DT><H3>Reference</H3><DL><DT><A HREF='HTTPS://EXAMPLE.COM:443'>Other title</A></DL>
@@ -69,8 +72,8 @@ class BookmarkHtmlCodecTest {
         assertEquals(3, result.duplicateCount)
         assertEquals("First", result.items.single().title)
         assertEquals(7000, result.items.single().createdAt)
-        assertEquals(setOf("Work", "Reference", "example.com"), tagNames(result, "First"))
-        assertEquals(3, result.tags.size)
+        assertEquals("Work", folderPath(result, "First"))
+        assertEquals(1, result.folders.size)
     }
 
     @Test fun rootLinksUseNormalizedHostsWithSubdomainsAndPrivateAddressesPreserved() {
@@ -84,18 +87,18 @@ class BookmarkHtmlCodecTest {
             <DT><A HREF='http://192.168.1.2/'>IPv4</A>
             <DT><A HREF='http://[::1]:8080/'>IPv6</A>
         """)
-        assertEquals(setOf("example.com"), tagNames(result, "One"))
-        assertEquals(setOf("example.com"), tagNames(result, "Two"))
-        assertEquals(setOf("docs.example.com"), tagNames(result, "Docs"))
-        assertEquals(setOf("xn--fsqu00a.xn--0zwm56d"), tagNames(result, "Unicode"))
-        assertEquals(setOf("localhost"), tagNames(result, "Local"))
-        assertEquals(setOf("local.1"), tagNames(result, "Numeric local domain"))
-        assertEquals(setOf("192.168.1.2"), tagNames(result, "IPv4"))
-        assertEquals(setOf("[::1]"), tagNames(result, "IPv6"))
-        assertEquals(7, result.tags.size)
+        assertEquals("example.com", folderPath(result, "One"))
+        assertEquals("example.com", folderPath(result, "Two"))
+        assertEquals("docs.example.com", folderPath(result, "Docs"))
+        assertEquals("xn--fsqu00a.xn--0zwm56d", folderPath(result, "Unicode"))
+        assertEquals("localhost", folderPath(result, "Local"))
+        assertEquals("local.1", folderPath(result, "Numeric local domain"))
+        assertEquals("192.168.1.2", folderPath(result, "IPv4"))
+        assertEquals("[::1]", folderPath(result, "IPv6"))
+        assertEquals(7, result.folders.size)
     }
 
-    @Test fun emptyAndInvalidOnlyFoldersCreateNoTagsAndBlankFolderUsesItsParent() {
+    @Test fun emptyAndInvalidOnlyFoldersAreSkippedAndBlankFolderUsesItsParent() {
         val result = parse("""
             <DT><H3>Empty</H3><DL></DL>
             <DT><H3>Invalid</H3><DL><DT><A HREF='javascript:alert(1)'>Invalid</A></DL>
@@ -103,18 +106,19 @@ class BookmarkHtmlCodecTest {
               <DT><A HREF='https://good.test/'>Good</A></DL></DL>
         """)
         assertEquals(1, result.invalidCount)
-        assertEquals(listOf("Parent"), result.tags.map { it.name })
-        assertEquals(setOf("Parent"), tagNames(result, "Good"))
+        assertEquals(listOf("Parent"), result.folders.map { it.name })
+        assertEquals("Parent", folderPath(result, "Good"))
     }
 
-    @Test fun oversizedGroupCatalogRemainsAvailableForThePreviewToDisableGrouping() {
+    @Test fun duplicateUrlsDoNotCreateThousandsOfFolders() {
         val result = parse((0..2000).joinToString("") {
             "<DT><H3>Group $it</H3><DL><DT><A HREF='https://example.com/'>Site</A></DL>"
         })
         assertEquals(1, result.items.size)
         assertEquals(2000, result.duplicateCount)
-        assertEquals(2001, result.tags.size)
-        assertEquals(2001, result.items.single().tagIds.size)
+        assertEquals("Group 0", result.folders.single().name)
+        assertEquals(result.folders.single().id, result.items.single().folderId)
+        assertTrue(result.items.single().tagIds.isEmpty())
     }
 
     @Test fun deepFoldersAndInlineMarkupDoNotRetainOrLeakClosedFolderScopes() {
@@ -123,10 +127,10 @@ class BookmarkHtmlCodecTest {
         val result = parse(folders + "<DT><A HREF='https://deep.test/'>$inline</A>" + "</DL>".repeat(1000) +
             "<DT><A HREF='https://root.test/'>Root</A>")
         assertEquals(2, result.items.size)
-        assertEquals(2, result.tags.size)
-        assertTrue(tagNames(result, "Deep").single().startsWith("Folder 0 / Folder 1"))
-        assertTrue(result.tags.all { it.name.length <= 40 })
-        assertEquals(setOf("root.test"), tagNames(result, "Root"))
+        assertEquals(1001, result.folders.size)
+        assertTrue(folderPath(result, "Deep").startsWith("Folder 0 / Folder 1"))
+        assertTrue(result.folders.all { it.name.length <= 40 })
+        assertEquals("root.test", folderPath(result, "Root"))
     }
 
     @Test fun exportedMarkupEscapesContentAndRoundTripsUnicodeUrlsAndDates() {
@@ -186,9 +190,33 @@ class BookmarkHtmlCodecTest {
         assertEquals(3, checkpoints)
     }
 
-    private fun tagNames(result: ParsedImport, title: String): Set<String> {
-        val ids = result.items.single { it.title == title }.tagIds
-        return result.tags.filter { it.id in ids }.mapTo(linkedSetOf()) { it.name }
+    @Test fun htmlExportRoundTripsEscapedRealFoldersWithoutLeakingTags() {
+        val parent = BookmarkFolder("p", "Work & <files>")
+        val child = BookmarkFolder("c", "Docs", parent.id)
+        val item = BookmarkItem(title = "Child", url = "https://child.test/", folderId = child.id, tagIds = setOf("Hidden"))
+        val bytes = BookmarkHtmlCodec.encode(listOf(item), listOf(child, parent))
+        val text = bytes.toString(Charsets.UTF_8)
+        assertTrue(text.contains("<H3>Work &amp; &lt;files&gt;</H3>"))
+        assertFalse(text.contains("Hidden"))
+        val result = BookmarkHtmlCodec.decode(bytes)
+        assertEquals("Work & <files> / Docs", folderPath(result, "Child"))
+        assertTrue(result.tags.isEmpty())
+        assertTrue(result.items.single().tagIds.isEmpty())
+    }
+
+    @Test fun deepestSupportedFolderTreeRoundTripsWithoutRecursion() {
+        val folders = List(LibraryFolders.MAX_FOLDERS) { index ->
+            BookmarkFolder("f$index", "Folder $index", if (index == 0) null else "f${index - 1}")
+        }
+        val item = BookmarkItem(title = "Deep", url = "https://deep.test/", folderId = folders.last().id)
+        val result = BookmarkHtmlCodec.decode(BookmarkHtmlCodec.encode(listOf(item), folders))
+        assertEquals(folders.size, result.folders.size)
+        assertEquals(LibraryFolders.path(folders, folders.last().id), folderPath(result, "Deep"))
+    }
+
+    private fun folderPath(result: ParsedImport, title: String): String {
+        val id = requireNotNull(result.items.single { it.title == title }.folderId)
+        return LibraryFolders.path(result.folders, id)
     }
 
     private fun parse(body: String) = BookmarkHtmlCodec.decode(("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>" + body + "</DL>").toByteArray())

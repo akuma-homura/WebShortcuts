@@ -66,6 +66,7 @@ fun AppLibraryActions(
     onOpenTransfer: () -> Unit,
     onManage: () -> Unit,
     onAbout: () -> Unit,
+    onManageTags: () -> Unit = {},
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     if (selecting) {
@@ -114,6 +115,13 @@ fun AppLibraryActions(
                 leadingIcon = { Icon(AppSymbols.Folder, null) },
                 enabled = canManage,
                 onClick = { menuExpanded = false; onManage() },
+                modifier = Modifier.testTag("manage_folders"),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.manage_tags)) },
+                leadingIcon = { Icon(AppSymbols.Label, null) },
+                enabled = canManage,
+                onClick = { menuExpanded = false; onManageTags() },
                 modifier = Modifier.testTag("manage_tags"),
             )
             DropdownMenuItem(

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.TagFilter
@@ -31,13 +32,14 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class FolderNavigationUiTest {
     @get:Rule val compose = createComposeRule()
-    private val tags = listOf(BookmarkTag("a", "Work"), BookmarkTag("b", "Docs"), BookmarkTag("c", "Later"))
-    private val records = listOf(setOf("a", "b"), setOf("b"), emptySet()).mapIndexed { i, ids ->
+    private val folders = listOf(BookmarkFolder("a", "Work"), BookmarkFolder("b", "Docs"), BookmarkFolder("c", "Later"))
+    private val tags = listOf(BookmarkTag("topic-a", "工作"), BookmarkTag("topic-b", "稍后读"))
+    private val records = listOf(setOf("topic-a", "topic-b"), setOf("topic-b"), setOf("topic-a")).mapIndexed { i, ids ->
         BookmarkItem(id = "site-$i", title = "Site $i", url = "https://site$i.test/",
-            selectedIconSource = IconSourceMode.GENERATED, tagIds = ids)
+            selectedIconSource = IconSourceMode.GENERATED, tagIds = ids, folderId = if (i < 2) "b" else null)
     }
-    private var home by mutableStateOf(HomeUiState(loading = false, bookmarks = records, tags = tags))
-    private var addFilter: TagFilter? = null
+    private var home by mutableStateOf(HomeUiState(loading = false, bookmarks = records, tags = tags, folders = folders))
+    private var addFolder: FolderRoute? = null
 
     private fun showHome(): StateRestorationTester {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -49,14 +51,22 @@ class FolderNavigationUiTest {
                     home, resolver, remember { SnackbarHostState() },
                     onQueryChange = { home = home.copy(query = it) },
                     onSourceFilterChange = { home = home.copy(sourceFilter = it) },
-                    onAdd = { addFilter = home.tagFilter }, onEdit = {}, onOpen = {}, onPin = {},
+                    onAdd = { addFolder = home.activeFolder }, onEdit = {}, onOpen = {}, onPin = {},
                     onUpdateShortcut = {}, onRefresh = {}, onRefreshAll = {}, onDelete = {},
                     onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                     onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
                     tagActions = TagActions(
                         filter = { home = home.copy(tagFilter = it) },
-                        catalogNameChange = { home = home.copy(newTagName = it, tagError = null) },
-                        create = { home = home.copy(tagSaving = true, tagError = null) },
+                        toggleFilter = { home = home.copy(tagFilter = home.tagFilter.toggle(it)) },
+                    ),
+                    folderActions = FolderActions(
+                        nameChange = { home = home.copy(newFolderName = it, folderError = null) },
+                        create = { _, _ -> home = home.copy(folderSaving = true, folderError = null) },
+                        moveSelected = { target -> home = home.copy(
+                            bookmarks = home.bookmarks.map { if (it.id in home.selectedIds) it.copy(folderId = target) else it },
+                            selectionMode = false, selectedIds = emptySet(),
+                        ) },
+                        editorFolder = { target -> home = home.copy(editor = home.editor?.copy(folderId = target, dirty = true)) },
                     ),
                     onPageChange = { home = home.selectPage(it) },
                     onOpenFolder = { home = home.openFolder(it) },
@@ -69,14 +79,14 @@ class FolderNavigationUiTest {
     }
 
     @Test fun switchingTabsPreservesTheCollectionIntersectionAndIndependentFolderSearch() {
-        home = home.copy(query = "Site 0", sourceFilter = SourceFilter.WEB, tagFilter = TagFilter(setOf("a", "b")))
+        home = home.copy(query = "Site 0", sourceFilter = SourceFilter.WEB, tagFilter = TagFilter(setOf("topic-a", "topic-b")))
         showHome()
         compose.onNodeWithTag("nav_folders").performClick()
         compose.onNodeWithTag("bookmark_collection").assertDoesNotExist()
         compose.onNodeWithTag("folder_query").performTextInput("doc")
         compose.onNodeWithTag("folder_open_a").assertDoesNotExist()
         compose.onNodeWithTag("folder_open_b").assertTextContains("2 条收藏").performClick()
-        compose.onNodeWithTag("open_tag_filter").assertDoesNotExist()
+        compose.onNodeWithTag("open_tag_filter").assertIsEnabled()
         compose.onNodeWithTag("source_filter_ALL").assertIsSelected()
         compose.onNodeWithTag("bookmark_card_site-1").assertIsDisplayed()
         compose.onNodeWithTag("bookmark_card_site-2").assertDoesNotExist()
@@ -87,13 +97,13 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("source_filter_WEB").assertIsSelected()
         compose.onNodeWithTag("bookmark_card_site-0").assertIsDisplayed()
         compose.onNodeWithTag("bookmark_card_site-1").assertDoesNotExist()
-        assertEquals(TagFilter(setOf("a", "b")), home.tagFilter)
+        assertEquals(TagFilter(setOf("topic-a", "topic-b")), home.tagFilter)
         assertEquals("Site 0", home.query)
 
         compose.onNodeWithTag("nav_folders").performClick()
         compose.onNodeWithTag("source_filter_LOCAL").assertIsSelected()
-        compose.onNodeWithText("清除搜索和来源筛选").performScrollTo().performClick()
-        assertEquals(TagFilter(setOf("b")), home.tagFilter)
+        compose.onNodeWithText("清除搜索和筛选").performScrollTo().performClick()
+        assertEquals(TagFilter(), home.tagFilter)
         compose.onNodeWithTag("bookmark_card_site-1").assertIsDisplayed()
         compose.onNodeWithTag("bookmark_card_site-2").assertDoesNotExist()
         compose.onNodeWithTag("nav_folders").performClick()
@@ -110,26 +120,95 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("folder_open_c").performClick()
         compose.onNodeWithTag("empty_folder").assertIsDisplayed()
         compose.onNodeWithText("添加第一个网站").performClick()
-        assertEquals(TagFilter(setOf("c")), addFilter)
+        assertEquals(FolderRoute("c"), addFolder)
         compose.onNodeWithTag("folder_back").performClick()
         compose.onNodeWithTag("folder_manage").performClick()
-        compose.onNodeWithTag("manage_tag_search").assertIsDisplayed()
+        compose.onNodeWithTag("folder_manager_query").assertIsDisplayed()
     }
 
-    @Test fun cardTagNavigatesToAnotherFolderAndUngroupedShowsOnlyUnfiledBookmarks() {
-        home = home.selectPage(HomePage.FOLDERS).openFolder(TagFilter(setOf("a")))
+    @Test fun cardLabelFiltersInsideTheFolderAndUnfiledMayStillHaveLabels() {
+        home = home.selectPage(HomePage.FOLDERS).openFolder(FolderRoute("b"))
         showHome()
-        compose.onNodeWithTag("card_tag_b").performScrollTo().performClick()
+        compose.onNodeWithTag("card_tag_topic-a").performScrollTo().performClick()
         compose.onAllNodesWithTag("library_title").assertAny(hasText("Docs"))
-        compose.onNodeWithTag("bookmark_card_site-1").assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_site-0").assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_site-1").assertDoesNotExist()
+        assertEquals(FolderRoute("b"), home.activeFolder)
+        assertEquals(TagFilter(setOf("topic-a")), home.tagFilter)
         compose.onNodeWithTag("folder_back").performClick()
         compose.onNodeWithTag("folder_ungrouped").performClick()
         compose.onNodeWithTag("bookmark_card_site-2").assertIsDisplayed()
+        compose.onNodeWithTag("card_tag_topic-a").assertExists()
         compose.onNodeWithTag("bookmark_card_site-0").assertDoesNotExist()
         compose.onNodeWithTag("source_filter_LOCAL").performClick()
-        compose.onNodeWithText("清除搜索和来源筛选").performScrollTo().performClick()
-        assertEquals(TagFilter(untagged = true), home.tagFilter)
+        compose.onNodeWithText("清除搜索和筛选").performScrollTo().performClick()
+        assertEquals(FolderRoute(), home.activeFolder)
+        assertEquals(TagFilter(), home.tagFilter)
         compose.onNodeWithTag("bookmark_card_site-0").assertDoesNotExist()
+    }
+
+    @Test fun movingASelectionChangesOnlyItsLocationAndOffersUnfiledSeparately() {
+        home = home.copy(selectionMode = true, selectedIds = setOf("site-0", "site-2"))
+        showHome()
+        compose.onNodeWithTag("batch_move_folder").performScrollTo().performClick()
+        // Mixed source locations do not claim that the whole selection is currently unfiled.
+        compose.onNodeWithTag("folder_clear").assertIsNotSelected()
+        compose.onNodeWithTag("folder_select_c").performScrollTo().performClick()
+        compose.onNodeWithTag("folder_list").assertDoesNotExist()
+        assertEquals(listOf("c", "b", "c"), home.bookmarks.map { it.folderId })
+        assertEquals(records.map { it.tagIds }, home.bookmarks.map { it.tagIds })
+        assertEquals(false, home.selectionMode)
+    }
+
+    @Test fun invalidatedSelectionClosesTheMoveSheetAndUnlocksNavigation() {
+        home = home.copy(selectionMode = true, selectedIds = setOf("site-0"))
+        showHome()
+        compose.onNodeWithTag("batch_move_folder").performScrollTo().performClick()
+        compose.onNodeWithTag("folder_list").assertExists()
+        compose.runOnIdle { home = home.copy(selectionMode = false, selectedIds = emptySet()) }
+        compose.onNodeWithTag("folder_list").assertDoesNotExist()
+        compose.onNodeWithTag("nav_folders").assertIsEnabled()
+    }
+
+    @Test fun importedBookmarkIdsCannotCollideWithFolderRowsOrCollectionHeaders() {
+        val ids = listOf("folder:children", "child-folder:child", "search")
+        home = home.copy(
+            bookmarks = records.mapIndexed { i, item -> item.copy(id = ids[i], folderId = "b") },
+            folders = folders + BookmarkFolder("child", "Reference", "b"),
+        ).selectPage(HomePage.FOLDERS).openFolder(FolderRoute("b"))
+        showHome()
+        compose.onNodeWithTag("folder_open_child").assertExists()
+        ids.forEach { id -> compose.onNodeWithTag("bookmark_card_$id").performScrollTo().assertIsDisplayed() }
+    }
+
+    @Test fun nestedFoldersReturnToTheirParentAndLabelsHaveASeparateManager() {
+        home = home.copy(folders = home.folders + BookmarkFolder("child", "Reference", "b"))
+            .selectPage(HomePage.FOLDERS).openFolder(FolderRoute("b"))
+        showHome()
+        compose.onNodeWithTag("folder_open_child").performScrollTo().performClick()
+        compose.onAllNodesWithTag("library_title").assertAny(hasText("Reference"))
+        compose.onNodeWithTag("folder_back").performClick()
+        assertEquals(FolderRoute("b"), home.activeFolder)
+        compose.onNodeWithContentDescription("更多选项").performClick()
+        compose.onNodeWithTag("manage_tags").performClick()
+        compose.onNodeWithTag("manage_tag_search").assertIsDisplayed()
+        compose.onNodeWithTag("folder_manager_list").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h800dp")
+    fun editorChoosesAFolderWithoutChangingItsLabelDraftOrSavedBookmark() {
+        home = home.copy(editor = EditorUiState(
+            id = "site-0", isNew = false, title = "Site 0", url = "https://site0.test/",
+            mode = IconSourceMode.GENERATED, folderId = "b", tagIds = setOf("topic-a"),
+        ))
+        showHome()
+        compose.onNodeWithTag("editor_folder").performScrollTo().performClick()
+        compose.onNodeWithTag("folder_select_c").performScrollTo().performClick()
+        compose.onNodeWithTag("editor_folder").assertTextContains("Later")
+        assertEquals("c", home.editor?.folderId)
+        assertEquals(setOf("topic-a"), home.editor?.tagIds)
+        assertEquals("b", home.bookmarks.first().folderId)
     }
 
     // Robolectric can loop measuring a text field in a platform dialog above its default 320dp width.
@@ -144,18 +223,18 @@ class FolderNavigationUiTest {
         name.assertIsFocused().performTextInput("Research")
         compose.onNodeWithTag("folder_create_confirm").performClick()
         compose.onNodeWithTag("folder_create_confirm").assertIsNotEnabled()
-        compose.runOnIdle { home = home.copy(tagSaving = false, tagError = "保存失败") }
+        compose.runOnIdle { home = home.copy(folderSaving = false, folderError = "保存失败") }
         compose.onNodeWithTag("folder_create_error").assertTextContains("保存失败")
         name.assertTextContains("Research").performClick().assertIsFocused()
         name.performImeAction()
         compose.onNodeWithTag("folder_create_confirm").assertIsNotEnabled()
         // The repository may emit its updated catalog before the write callback clears the draft.
-        compose.runOnIdle { home = home.copy(tags = home.tags + BookmarkTag("research", "Research")) }
+        compose.runOnIdle { home = home.copy(folders = home.folders + BookmarkFolder("research", "Research")) }
         name.assertExists()
-        compose.runOnIdle { home = home.copy(newTagName = "", tagSaving = false) }
+        compose.runOnIdle { home = home.copy(newFolderName = "", folderSaving = false) }
         name.assertDoesNotExist()
         compose.onAllNodesWithTag("library_title").assertAny(hasText("Research"))
-        assertEquals(TagFilter(setOf("research")), home.folder)
+        assertEquals(FolderRoute("research"), home.folder)
     }
 
     @Test
@@ -163,7 +242,7 @@ class FolderNavigationUiTest {
     fun landscapeRestoresIndependentCollectionAndFolderIndexScrollPositions() {
         home = home.copy(
             bookmarks = (100..139).map { records.first().copy(id = "site-$it", createdAt = it.toLong()) },
-            tags = tags + (100..139).map { BookmarkTag("id-$it", "Folder $it") },
+            folders = folders + (100..139).map { BookmarkFolder("id-$it", "Folder $it") },
         )
         val restoration = showHome()
         compose.onNodeWithTag("bookmark_collection").performScrollToKey("site-101")
@@ -191,14 +270,14 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("nav_folders").assertIsNotEnabled()
         compose.runOnIdle { home = idle.copy(importingLocal = true) }
         compose.onNodeWithTag("nav_folders").assertIsNotEnabled()
-        compose.runOnIdle { home = idle.selectPage(HomePage.FOLDERS).copy(tagSaving = true) }
+        compose.runOnIdle { home = idle.selectPage(HomePage.FOLDERS).copy(folderSaving = true) }
         compose.onNodeWithTag("nav_bookmarks").assertIsNotEnabled()
         compose.onNodeWithTag("add_folder").assertIsNotEnabled()
         compose.onNodeWithTag("folder_open_b").assertIsNotEnabled()
         compose.onNodeWithTag("folder_sort").assertIsNotEnabled()
-        compose.runOnIdle { home = home.copy(tagSaving = false) }
+        compose.runOnIdle { home = home.copy(folderSaving = false) }
         compose.onNodeWithTag("nav_bookmarks").assertIsEnabled()
         compose.onNodeWithTag("folder_sort").performClick()
-        compose.onNodeWithTag("sort_tags_NAME").assertIsDisplayed()
+        compose.onNodeWithTag("sort_folders_NAME").assertIsDisplayed()
     }
 }

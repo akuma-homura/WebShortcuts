@@ -62,7 +62,7 @@ class BookmarkLifecycleTest {
         compose.onNodeWithTag("nav_bookmarks").assertIsSelected()
         compose.onNodeWithTag("nav_folders").performClick()
         compose.onNodeWithTag("folder_ungrouped").performScrollTo().performClick()
-        compose.runOnIdle { assertTrue(viewModel.state.value.folder?.untagged == true) }
+        compose.runOnIdle { assertTrue(viewModel.state.value.inFolder && viewModel.state.value.folder?.id == null) }
 
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("nav_folders").assertIsSelected()

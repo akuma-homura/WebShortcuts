@@ -63,12 +63,14 @@ class OrderingRepositoryTest {
     @Test fun preferencesSurviveRestartWithoutTouchingManualOrderAndUnknownValuesFallBack() = runBlocking {
         repo.replaceAll(LibrarySnapshot(items, tags))
         val prefs = SortPreferences(context)
-        val changed = LibrarySortPreferences(BookmarkSortField.TITLE, SortDirection.DESCENDING, TagSortField.COUNT, SortDirection.DESCENDING)
+        val changed = LibrarySortPreferences(BookmarkSortField.TITLE, SortDirection.DESCENDING, TagSortField.COUNT,
+            SortDirection.ASCENDING, FolderSortField.MANUAL, SortDirection.DESCENDING)
         prefs.update(changed)
         assertEquals(changed, SortPreferences(context).state.value)
         assertEquals(items, repo.library.value.bookmarks)
         context.getSharedPreferences("sorting", Context.MODE_PRIVATE).edit().putInt("bookmarks", 8)
-            .putString("bookmark_direction", "future").putString("tags", "future").remove("tag_direction").commit()
+            .putString("bookmark_direction", "future").putString("tags", "future").remove("tag_direction")
+            .putString("folders", "future").putInt("folder_direction", 2).commit()
         assertEquals(LibrarySortPreferences(), SortPreferences(context).state.value)
     }
 }

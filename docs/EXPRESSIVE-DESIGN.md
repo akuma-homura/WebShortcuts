@@ -34,8 +34,8 @@
 | 弹窗、底部面板与主题徽章 | `ExpressiveModalSheet`、`SheetHeader`、`ExpressiveHeroEmblem`、`ExpressiveAlertDialog` | 底部面板统一 `canvas` 底色与胶囊拖拽条；徽章采用官方 `MaterialShapes.Cookie9Sided` |
 | 真实任务加载与进度反馈 | `ExpressiveLoading`、`ExpressiveProgressBar` | 封装 `ContainedLoadingIndicator` 与 `LinearWavyProgressIndicator`，仅在任务执行期间启用 |
 | 收藏/文件夹顶级导航与标题 | `AppLibraryBar`、`AppLibraryTopBar`、`AppLibraryScaffold`、`AppLibraryActions` | 底部 `HorizontalFloatingToolbar` 胶囊和独立新增按钮预留布局空间；页签有 Tab/selected 语义；紧凑高度与大字体自动适配标题；业务只传语义与回调 |
-| 独立文件夹目录与创建 | `AppFolderIndex`、`AppCreateFolderDialog` | 搜索、统计、未分组、空目录、管理与排序都在完整页面；目录惰性渲染至 2000 项；列表首尾圆角遵循集中规则，创建只在明确确认后执行 |
-| 导入目标、空目录 | `AppFolderPicker`、`AppFolderDestination`、`AppEmptyFolder` | 导入选择器保持事务性弹层，搜索或暂存新名称不会创建目录；确认导入后落盘；详情空状态与无搜索结果区分 |
+| 独立文件夹目录与创建 | `AppFolderIndex`、`AppFolderManager`、`AppCreateFolderDialog` | 搜索、统计、未归档、空目录、管理与排序都在完整页面；目录惰性渲染至 2000 项；列表首尾圆角遵循集中规则，创建只在明确确认后执行 |
+| 导入目标、空目录 | `AppFolderPicker`、`AppFolderDestination`、`AppEmptyFolder` | 文件夹独立于标签，选择器按真实 ID 与完整路径显示；导入选择器保持事务性弹层，搜索或暂存新名称不会创建目录；确认导入后落盘；详情空状态与无搜索结果区分 |
 | 导入主按钮、统计与辅助信息 | `AppImportButton`、`AppTransferText` | 用语义角色确定层级，不向业务暴露颜色、形状、字阶或动画参数 |
 
 ## 4. 表达性动效边界

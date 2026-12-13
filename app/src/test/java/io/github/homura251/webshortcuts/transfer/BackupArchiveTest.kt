@@ -1,7 +1,9 @@
 package io.github.homura251.webshortcuts.transfer
 
 import io.github.homura251.webshortcuts.data.BookmarkCodec
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
 import java.io.File
 import java.io.RandomAccessFile
@@ -29,6 +31,33 @@ class BackupArchiveTest {
         assertEquals(AppearancePreferences(), parsed.appearance)
         assertArrayEquals(asset.readBytes(), assets.getValue(path).readBytes())
         assertNotNull(parsed.exportedAt)
+    }
+
+    @Test fun zipRetainsIndependentFoldersEmptySubfoldersAndMultipleTags() {
+        val folders = listOf(BookmarkFolder("work", "Work"), BookmarkFolder("docs", "Docs", "work"),
+            BookmarkFolder("empty", "Empty", "docs"))
+        val tags = listOf(BookmarkTag("work", "Work"), BookmarkTag("both", "Docs"))
+        val item = BookmarkItem(title = "Docs", url = "https://example.com/", folderId = "docs", tagIds = setOf("work", "both"))
+        val archive = temporary.newFile()
+        BackupArchive.write(archive, listOf(item), AppearancePreferences(), emptyMap(), "1.5.5", 0, tags, folders)
+        val parsed = BackupArchive.read(archive, temporary.newFolder()).first
+        assertEquals(listOf(item), parsed.items)
+        assertEquals(tags, parsed.tags)
+        assertEquals(folders, parsed.folders)
+    }
+
+    @Test fun oldZipLabelsNeverBecomeFolders() {
+        val old = """{"schemaVersion":5,"bookmarks":[{"id":"one","title":"URL","url":"https://example.com/",
+            "tagIds":["docs"]}],"tags":[{"id":"docs","name":"Work / Docs"}]}"""
+        val archive = zip(base().apply {
+            this["manifest.json"] = manifest(2)
+            this["bookmarks.json"] = old.toByteArray()
+        })
+        val parsed = BackupArchive.read(archive, temporary.newFolder()).first
+        assertTrue(parsed.folders.isEmpty())
+        assertNull(parsed.items.single().folderId)
+        assertEquals(setOf("docs"), parsed.items.single().tagIds)
+        assertEquals("Work / Docs", parsed.tags.single().name)
     }
 
     @Test fun unknownVersionsMissingReferencesAndExtraFilesFailClosed() {

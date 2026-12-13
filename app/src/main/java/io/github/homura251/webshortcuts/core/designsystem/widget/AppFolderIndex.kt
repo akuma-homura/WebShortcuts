@@ -37,8 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.core.designsystem.rules.appSegmentShapes
 import io.github.homura251.webshortcuts.core.designsystem.theme.AppSpacing
-import io.github.homura251.webshortcuts.data.BookmarkTag
-import io.github.homura251.webshortcuts.data.LibraryTags
+import io.github.homura251.webshortcuts.data.BookmarkFolder
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.ui.TagSearchInput
 import io.github.homura251.webshortcuts.ui.components.ExpressiveAlertDialog
 import io.github.homura251.webshortcuts.ui.components.ExpressiveTextButton
@@ -51,7 +51,7 @@ import io.github.homura251.webshortcuts.ui.components.connectedListItemColors
 /** Search and actions scroll with the directory, leaving room for the results even with an IME. */
 @Composable
 internal fun AppFolderIndex(
-    folders: List<BookmarkTag>,
+    folders: List<BookmarkFolder>,
     counts: Map<String, Int>,
     ungroupedCount: Int,
     query: String,
@@ -65,8 +65,11 @@ internal fun AppFolderIndex(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val search = query.trim()
+    val paths = remember(folders) { LibraryFolders.displayPaths(folders) }
+    val children = remember(folders) { folders.groupingBy { it.parentId }.eachCount() }
     val matching = remember(folders, search) {
-        if (search.isEmpty()) folders else folders.filter { it.name.contains(search, ignoreCase = true) }
+        if (search.isEmpty()) folders.filter { it.parentId == null }
+        else LibraryFolders.matchingIds(folders, search).let { ids -> folders.filter { it.id in ids } }
     }
     val ungrouped = stringResource(R.string.folder_ungrouped)
     val showUngrouped = ungrouped.contains(search, ignoreCase = true)
@@ -108,7 +111,7 @@ internal fun AppFolderIndex(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (search.isEmpty()) stringResource(R.string.folder_count, folders.size)
+                    if (search.isEmpty()) stringResource(R.string.folder_count, matching.size)
                     else stringResource(R.string.folder_result_count, resultCount),
                     modifier = Modifier.weight(1f).testTag("folder_count"),
                     style = MaterialTheme.typography.titleSmallEmphasized,
@@ -125,7 +128,7 @@ internal fun AppFolderIndex(
         }
         if (showUngrouped) {
             item(key = "folder:ungrouped") {
-                FolderEntry(
+                AppFolderEntry(
                     title = ungrouped,
                     count = ungroupedCount,
                     index = 0,
@@ -137,15 +140,16 @@ internal fun AppFolderIndex(
                 )
             }
         }
-        itemsIndexed(matching, key = { _, tag -> "folder:id:${tag.id}" }) { index, tag ->
-            FolderEntry(
-                title = tag.name,
-                count = counts[tag.id] ?: 0,
+        itemsIndexed(matching, key = { _, folder -> "folder:id:${folder.id}" }) { index, folder ->
+            AppFolderEntry(
+                title = if (search.isBlank()) folder.name else paths[folder.id].orEmpty(),
+                count = counts[folder.id] ?: 0,
+                childCount = children[folder.id] ?: 0,
                 index = index,
                 size = matching.size,
                 enabled = enabled,
-                onOpen = { onOpen(tag.id) },
-                modifier = Modifier.testTag("folder_open_${tag.id}"),
+                onOpen = { onOpen(folder.id) },
+                modifier = Modifier.testTag("folder_open_${folder.id}"),
             )
         }
         if (search.isEmpty() && folders.isEmpty()) {
@@ -180,15 +184,16 @@ internal fun AppFolderIndex(
 }
 
 @Composable
-private fun FolderEntry(
+internal fun AppFolderEntry(
     title: String,
     count: Int,
     index: Int,
     size: Int,
     enabled: Boolean,
     onOpen: () -> Unit,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
     ungrouped: Boolean = false,
+    childCount: Int = 0,
 ) {
     SegmentedListItem(
         modifier = modifier.fillMaxWidth(),
@@ -206,7 +211,8 @@ private fun FolderEntry(
         },
         supportingContent = {
             Text(
-                stringResource(if (ungrouped) R.string.folder_ungrouped_count else R.string.tag_bookmark_count, count),
+                if (childCount > 0) stringResource(R.string.folder_contents_count, count, childCount)
+                else stringResource(if (ungrouped) R.string.folder_ungrouped_count else R.string.tag_bookmark_count, count),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
@@ -229,13 +235,15 @@ internal fun AppCreateFolderDialog(
     busy: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    title: String? = null,
+    confirmLabel: String? = null,
 ) {
-    val invalid = name.isNotBlank() && runCatching { LibraryTags.name(name) }.isFailure
+    val invalid = name.isNotBlank() && runCatching { LibraryFolders.name(name) }.isFailure
     val canConfirm = !busy && name.isNotBlank() && !invalid
     val message = if (invalid) stringResource(R.string.folder_invalid_name) else error
     ExpressiveAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(R.string.folder_add)) },
+        title = { Text(title ?: stringResource(R.string.folder_add)) },
         text = {
             // The dialog has its own focus owner. Request once, without stealing focus on edits.
             val nameFocus = remember { FocusRequester() }
@@ -275,7 +283,7 @@ internal fun AppCreateFolderDialog(
                 onClick = onConfirm,
                 enabled = canConfirm,
                 modifier = Modifier.testTag("folder_create_confirm"),
-            ) { Text(stringResource(if (busy) R.string.saving else R.string.folder_add_confirm)) }
+            ) { Text(if (busy) stringResource(R.string.saving) else confirmLabel ?: stringResource(R.string.folder_add_confirm)) }
         },
         dismissButton = {
             ExpressiveTextButton(

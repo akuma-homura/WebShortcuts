@@ -5,12 +5,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderSortField
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
+import io.github.homura251.webshortcuts.data.LibrarySortPreferences
 import io.github.homura251.webshortcuts.data.TagFilter
+import io.github.homura251.webshortcuts.ui.FolderRoute
 import io.github.homura251.webshortcuts.ui.HomePage
+import io.github.homura251.webshortcuts.ui.OrderTarget
 import io.github.homura251.webshortcuts.ui.SourceFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +29,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -39,24 +46,34 @@ import org.robolectric.annotation.GraphicsMode
 class FolderNavigationViewModelTest {
     private lateinit var app: WebShortcutsApplication
     private val store = ViewModelStore()
-    private val work = TagFilter(setOf("work"))
-    private val docs = TagFilter(setOf("docs"))
+    private val repo get() = app.container.repository
+    // Deliberately reuse the same IDs and names in the two independent catalogs.
+    private val tags = listOf(BookmarkTag("work", "Work"), BookmarkTag("docs", "Docs"))
+    private val folders = listOf(
+        BookmarkFolder("work", "Work"), BookmarkFolder("docs", "Docs"),
+        BookmarkFolder("child", "Child", "docs"), BookmarkFolder("deep", "Deep", "child"),
+        BookmarkFolder("other", "Other", "docs"),
+    )
+    private val work = FolderRoute("work")
+    private val docs = FolderRoute("docs")
+    private val child = FolderRoute("child")
+    private val unfiled = FolderRoute()
+    private val workTag = TagFilter(setOf("work"))
     private val both = TagFilter(setOf("work", "docs"))
-    private val ungrouped = TagFilter(untagged = true)
-    private val items = listOf(both, ungrouped, docs).mapIndexed { i, filter ->
+    private val items = listOf(
+        docs to both.ids, unfiled to workTag.ids, docs to emptySet(),
+        child to setOf("docs"), work to setOf("docs"), unfiled to both.ids,
+    ).mapIndexed { i, (folder, tagIds) ->
         BookmarkItem(id = "item-$i", title = "Item $i", url = "https://item$i.test/",
-            selectedIconSource = IconSourceMode.GENERATED, tagIds = filter.ids)
+            selectedIconSource = IconSourceMode.GENERATED, tagIds = tagIds, folderId = folder.id)
     }
 
     @Before fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         app = ApplicationProvider.getApplicationContext()
         app.filesDir.listFiles()?.forEach { it.deleteRecursively() }
-        runBlocking {
-            app.container.repository.replaceAll(LibrarySnapshot(items, listOf(
-                BookmarkTag("work", "Work"), BookmarkTag("docs", "Docs"),
-            )))
-        }
+        app.container.sortPreferences.update(LibrarySortPreferences())
+        runBlocking { repo.replaceAll(LibrarySnapshot(items, tags, folders)) }
     }
 
     @After fun tearDown() {
@@ -79,14 +96,17 @@ class FolderNavigationViewModelTest {
         vm.setSourceFilter(SourceFilter.LOCAL)
         vm.setTagFilter(TagFilter())
         vm.toggleTagFilter("work")
-        assertEquals(docs, vm.state.value.tagFilter)
+        assertEquals(workTag, vm.state.value.tagFilter)
+        assertEquals(docs, vm.state.value.folder)
 
         vm = launch(saved)
         assertTrue(vm.state.value.inFolder)
         assertEquals(docs, vm.state.value.folder)
+        assertEquals(workTag, vm.state.value.tagFilter)
         assertEquals("file", vm.state.value.query)
         assertEquals(SourceFilter.LOCAL, vm.state.value.sourceFilter)
         vm.setPage(HomePage.BOOKMARKS)
+        assertNull(vm.state.value.activeFolder)
         assertEquals(both, vm.state.value.tagFilter)
         assertEquals("Item 0", vm.state.value.query)
         assertEquals(SourceFilter.WEB, vm.state.value.sourceFilter)
@@ -94,6 +114,7 @@ class FolderNavigationViewModelTest {
         assertEquals(HomePage.BOOKMARKS, vm.state.value.page)
         vm.setPage(HomePage.FOLDERS)
         assertEquals("file", vm.state.value.query)
+        assertEquals(workTag, vm.state.value.tagFilter)
         vm.navigateBack()
         assertTrue(vm.state.value.folderIndex)
         assertEquals("doc", vm.state.value.folderQuery)
@@ -109,38 +130,80 @@ class FolderNavigationViewModelTest {
         assertEquals(both, vm.state.value.tagFilter)
     }
 
-    @Test fun folderIdentitySurvivesRenameAndDeletionPrunesBothTabsWithoutDeletingBookmarks() = runBlocking {
+    @Test fun backUsesTheRealParentEvenAfterOpeningASearchHitAndRestoringTheProcess() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        vm.setPage(HomePage.FOLDERS)
+        vm.setFolderQuery("deep")
+        vm.openFolder(FolderRoute("deep"))
+        vm = launch(saved)
+        vm.navigateBack()
+        assertEquals(child, vm.state.value.activeFolder)
+        vm.navigateBack()
+        assertEquals(docs, vm.state.value.activeFolder)
+        vm.navigateBack()
+        assertTrue(vm.state.value.folderIndex)
+        assertEquals("deep", vm.state.value.folderQuery)
+        vm.openFolder(child)
+        vm.setPage(HomePage.FOLDERS)
+        assertTrue(vm.state.value.folderIndex)
+        vm.navigateBack()
+        assertEquals(HomePage.BOOKMARKS, vm.state.value.page)
+    }
+
+    @Test fun folderIdentitySurvivesRenameAndDeletionLeavesAllTagsAndBookmarks() = runBlocking {
         val vm = launch()
         vm.setTagFilter(both)
         vm.setPage(HomePage.FOLDERS)
         vm.openFolder(docs)
-        vm.renameTag("docs", "Reading")
-        withTimeout(5000) { vm.state.first { !it.tagSaving && it.tags.any { tag -> tag.name == "Reading" } } }
+        vm.renameFolder("docs", "Reading")
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.folders.any { f -> f.name == "Reading" } } }
         assertEquals(docs, vm.state.value.folder)
-        vm.deleteTag("docs")
-        withTimeout(5000) { vm.state.first { !it.tagSaving && it.folderIndex } }
+        vm.openFolder(child)
+        vm.deleteFolder("docs")
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.folderIndex } }
         assertEquals(items.map { it.id }, vm.state.value.bookmarks.map { it.id })
+        assertEquals(items.map { it.tagIds }, vm.state.value.bookmarks.map { it.tagIds })
+        assertEquals(tags, vm.state.value.tags)
+        assertEquals(listOf(folders.first()), vm.state.value.folders)
+        assertNull(repo.find("item-3")!!.folderId)
         vm.openFolder(docs)
         assertTrue(vm.state.value.folderIndex)
         vm.setPage(HomePage.BOOKMARKS)
-        assertEquals(work, vm.state.value.tagFilter)
+        assertEquals(both, vm.state.value.tagFilter)
+    }
+
+    @Test fun deletingATagPrunesFiltersOnBothTabsButCannotDeleteOrMoveAFolder() = runBlocking {
+        val vm = launch()
+        vm.setTagFilter(both)
+        vm.setPage(HomePage.FOLDERS)
+        vm.openFolder(docs)
+        vm.setTagFilter(both)
+        vm.deleteTag("docs")
+        withTimeout(5000) { vm.state.first { !it.tagSaving && it.tagFilter == workTag } }
+        assertEquals(docs, vm.state.value.activeFolder)
+        assertEquals(folders, vm.state.value.folders)
+        assertEquals(items.map { it.folderId }, vm.state.value.bookmarks.map { it.folderId })
+        vm.setPage(HomePage.BOOKMARKS)
+        assertEquals(workTag, vm.state.value.tagFilter)
     }
 
     @Test fun deletedFolderCannotRestoreAnOrphanedSelectionOrBroadenTheScope() = runBlocking {
         val saved = SavedStateHandle()
         val original = launch(saved)
         original.setPage(HomePage.FOLDERS)
-        original.openFolder(work)
+        original.openFolder(docs)
         original.select(items.first())
         store.clear()
-        app.container.repository.deleteTag("work")
+        repo.deleteFolder("docs")
         val vm = launch(saved)
         assertTrue(vm.state.value.folderIndex)
         assertFalse(vm.state.value.selectionMode)
         assertTrue(vm.state.value.selectedIds.isEmpty())
         assertNull(vm.state.value.folder)
-        vm.openFolder(ungrouped)
+        vm.openFolder(unfiled)
         vm.add()
+        assertNull(vm.state.value.editor!!.folderId)
         assertEquals(emptySet<String>(), vm.state.value.editor!!.tagIds)
     }
 
@@ -153,8 +216,7 @@ class FolderNavigationViewModelTest {
         original.selectAll()
         original.editBatchTags(remove = true)
         store.clear()
-        val moved = items.first().copy(tagIds = work.ids)
-        app.container.repository.save(moved)
+        repo.moveBookmarks(setOf(items.first().id), work.id)
         val vm = launch(saved)
         assertEquals(docs, vm.state.value.folder)
         assertEquals(setOf("item-2"), vm.state.value.selectedIds)
@@ -164,7 +226,7 @@ class FolderNavigationViewModelTest {
     @Test fun selectionEditingDragAndTransferFreezeTheVisibleFolder() = runBlocking {
         val vm = launch()
         vm.setPage(HomePage.FOLDERS)
-        vm.openFolder(both)
+        vm.openFolder(FolderRoute("missing"))
         assertTrue(vm.state.value.folderIndex)
         vm.openFolder(docs)
         fun assertLocked() {
@@ -173,17 +235,20 @@ class FolderNavigationViewModelTest {
             vm.navigateBack()
             vm.openFolder(work)
             assertTrue(vm.state.value.inFolder)
-            assertEquals(docs, vm.state.value.tagFilter)
+            assertEquals(docs, vm.state.value.activeFolder)
         }
         vm.select(items.first())
         vm.selectAll()
         assertEquals(setOf("item-0", "item-2"), vm.state.value.selectedIds)
         assertLocked()
         vm.cancelSelection()
+        vm.setTagFilter(both)
         vm.add()
-        assertEquals(docs.ids, vm.state.value.editor!!.tagIds)
+        assertEquals(docs.id, vm.state.value.editor!!.folderId)
+        assertEquals(both.ids, vm.state.value.editor!!.tagIds)
         assertLocked()
         vm.dismissEditor()
+        vm.setTagFilter(TagFilter())
         vm.editTags(items.first())
         assertLocked()
         vm.dismissTagEditor()
@@ -199,6 +264,216 @@ class FolderNavigationViewModelTest {
         }
         vm.navigateBack()
         assertTrue(vm.state.value.folderIndex)
+    }
+
+    @Test fun unfiledIsIndependentOfUntaggedAndSurvivesRecreation() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        vm.setPage(HomePage.FOLDERS)
+        vm.openFolder(unfiled)
+        vm = launch(saved)
+        assertEquals(unfiled, vm.state.value.activeFolder)
+        assertFalse(vm.state.value.tagFilter.active)
+        vm.select(items[2]) // Untagged but filed.
+        assertFalse(vm.state.value.selectionMode)
+        vm.select(items[1])
+        vm.selectAll()
+        assertEquals(setOf("item-1", "item-5"), vm.state.value.selectedIds)
+        vm.cancelSelection()
+        vm.setTagFilter(both)
+        vm.select(items[5])
+        vm.selectAll()
+        assertEquals(setOf("item-5"), vm.state.value.selectedIds)
+        vm.cancelSelection()
+        vm.setPage(HomePage.BOOKMARKS)
+        vm.setTagFilter(TagFilter(untagged = true))
+        vm.select(items[2])
+        vm.selectAll()
+        assertEquals(setOf("item-2"), vm.state.value.selectedIds)
+    }
+
+    @Test fun createChildKeepsFailedInputAndOpensOnlyTheCommittedFolder() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        vm.setPage(HomePage.FOLDERS)
+        vm.openFolder(docs)
+        vm.setNewFolderName("child")
+        vm.createFolder("child", docs.id)
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.folderError != null } }
+        assertEquals(docs, vm.state.value.activeFolder)
+        vm = launch(saved)
+        assertEquals("child", vm.state.value.newFolderName)
+        vm.setNewFolderName("Work")
+        vm.createFolder("Work", docs.id)
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.newFolderName.isEmpty() } }
+        val created = vm.state.value.folders.single { it.parentId == docs.id && it.name == "Work" }
+        assertEquals(FolderRoute(created.id), vm.state.value.activeFolder)
+        assertEquals(tags, vm.state.value.tags)
+        vm.navigateBack()
+        assertEquals(docs, vm.state.value.activeFolder)
+    }
+
+    @Test fun movingOnlyTheFilteredSelectionKeepsTagsAndAllowsRetryAfterFailure() = runBlocking {
+        val vm = launch()
+        vm.setPage(HomePage.FOLDERS)
+        vm.openFolder(docs)
+        vm.setTagFilter(both)
+        vm.select(items.first())
+        vm.selectAll()
+        vm.moveSelectedBookmarks("gone")
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.folderError != null } }
+        assertTrue(vm.state.value.selectionMode)
+        assertEquals(setOf("item-0"), vm.state.value.selectedIds)
+        assertEquals(items, repo.library.value.bookmarks)
+        vm.moveSelectedBookmarks(work.id)
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
+        assertNull(vm.state.value.folderError)
+        assertTrue(vm.state.value.selectedIds.isEmpty())
+        assertEquals(docs, vm.state.value.activeFolder)
+        assertEquals(both, vm.state.value.tagFilter)
+        assertEquals(work.id, repo.find("item-0")!!.folderId)
+        assertEquals(both.ids, repo.find("item-0")!!.tagIds)
+        assertEquals(items.drop(1), repo.library.value.bookmarks.drop(1))
+        vm.setPage(HomePage.BOOKMARKS)
+        vm.select(items.first())
+        vm.moveSelectedBookmarks(null)
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
+        assertNull(repo.find("item-0")!!.folderId)
+        assertEquals(both.ids, repo.find("item-0")!!.tagIds)
+    }
+
+    @Test fun queuedMovesFreezeNavigationAndCannotCrossATransfer() = runBlocking {
+        val vm = launch()
+        vm.setPage(HomePage.FOLDERS)
+        vm.openFolder(docs)
+        vm.select(items.first())
+        app.container.mutationMutex.lock()
+        try {
+            vm.moveSelectedBookmarks(work.id)
+            vm.cancelSelection()
+            vm.selectAll()
+            vm.navigateBack()
+            assertTrue(vm.state.value.folderSaving)
+            assertEquals(setOf("item-0"), vm.state.value.selectedIds)
+            assertEquals(docs, vm.state.value.activeFolder)
+            val lease = app.container.transferGate.begin()!!
+            app.container.transferGate.end(lease)
+        } finally { app.container.mutationMutex.unlock() }
+        withTimeout(5000) { vm.state.first { !it.folderSaving } }
+        assertNotNull(vm.state.value.folderError)
+        assertTrue(vm.state.value.selectionMode)
+        assertEquals(items, repo.library.value.bookmarks)
+    }
+
+    @Test fun newDraftSavesTheCurrentFolderAndTagsAfterRecreation() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        vm.setPage(HomePage.FOLDERS)
+        vm.openFolder(child)
+        vm.setTagFilter(both)
+        vm.add()
+        vm.setMode(IconSourceMode.GENERATED)
+        vm.setUrl("https://example.test/")
+        vm.setTitle("Example")
+        vm = launch(saved)
+        val editor = vm.state.value.editor!!
+        assertEquals(child.id, editor.folderId)
+        assertEquals(both.ids, editor.tagIds)
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor == null } }
+        assertEquals(child.id, repo.find(editor.id)!!.folderId)
+        assertEquals(both.ids, repo.find(editor.id)!!.tagIds)
+        assertFalse(saved.contains("draft.folder"))
+        vm.setPage(HomePage.BOOKMARKS)
+        vm.add()
+        assertNull(vm.state.value.editor!!.folderId)
+    }
+
+    @Test fun editingFolderAndTagsTogetherPreservesIconAndAnExplicitUnfiledChoice() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        val item = items.first()
+        vm.edit(item)
+        vm.setEditorFolder(null)
+        vm.editEditorTags()
+        vm.toggleEditorTag("docs")
+        vm.applyTagEditor()
+        vm = launch(saved)
+        assertNull(vm.state.value.editor!!.folderId)
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor == null } }
+        val result = repo.find(item.id)!!
+        assertNull(result.folderId)
+        assertEquals(workTag.ids, result.tagIds)
+        assertEquals(item.imageVersion, result.imageVersion)
+    }
+
+    @Test fun staleAndLegacyEditorsPreserveTheLatestMoveUnlessTheDestinationWasExplicitlyChanged() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        val item = items.first()
+        vm.edit(item)
+        vm.setTitle("Changed")
+        store.clear()
+        saved.remove<String>("draft.folder")
+        saved.remove<Boolean>("draft.folderChanged")
+        repo.moveBookmarks(setOf(item.id), work.id)
+        vm = launch(saved)
+        assertEquals(work.id, vm.state.value.editor!!.folderId)
+        repo.moveBookmarks(setOf(item.id), child.id)
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor == null } }
+        val updated = repo.find(item.id)!!
+        assertEquals("Changed", updated.title)
+        assertEquals(child.id, updated.folderId)
+        vm.edit(updated)
+        vm.setEditorFolder(work.id)
+        repo.deleteFolder("work")
+        withTimeout(5000) { vm.state.first { it.editor?.folderId == child.id } }
+        vm = launch(saved)
+        assertEquals(child.id, vm.state.value.editor!!.folderId)
+    }
+
+    @Test fun siblingSortingAndFolderSearchNeverReorderTheTagCatalog() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        vm.setPage(HomePage.FOLDERS)
+        vm.setSorting(LibrarySortPreferences(folders = FolderSortField.MANUAL))
+        vm.beginReorder(OrderTarget.FOLDERS)
+        assertEquals(listOf("work", "docs"), vm.state.value.reorder!!.orderedIds)
+        vm.cancelReorder()
+        vm.setFolderQuery("docs / child")
+        vm.beginReorder(OrderTarget.FOLDERS)
+        assertEquals(listOf("child", "deep"), vm.state.value.reorder!!.orderedIds)
+        vm.cancelReorder()
+        vm.openFolder(docs)
+        vm.beginReorder(OrderTarget.FOLDERS)
+        assertEquals(listOf("child", "other"), vm.state.value.reorder!!.orderedIds)
+        vm.moveReorder("other", 0)
+        vm = launch(saved)
+        assertEquals(docs, vm.state.value.reorder!!.folder)
+        vm.saveReorder()
+        withTimeout(5000) { vm.state.first { it.reorder == null } }
+        assertEquals(listOf("work", "docs", "other", "deep", "child"), repo.library.value.folders.map { it.id })
+        assertEquals(tags, repo.library.value.tags)
+        assertEquals(items, repo.library.value.bookmarks)
+    }
+
+    @Test fun bookmarkReorderCannotResumeAfterAnItemMovesOutOfItsFolder() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        vm.setPage(HomePage.FOLDERS)
+        vm.openFolder(docs)
+        vm.setSorting(LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL))
+        vm.beginReorder(OrderTarget.BOOKMARKS)
+        assertEquals(listOf("item-0", "item-2"), vm.state.value.reorder!!.orderedIds)
+        vm.moveReorder("item-2", 0)
+        store.clear()
+        repo.moveBookmarks(setOf("item-2"), work.id)
+        vm = launch(saved)
+        assertEquals(docs, vm.state.value.activeFolder)
+        assertNull(vm.state.value.reorder)
+        assertEquals(items.map { it.id }, repo.library.value.bookmarks.map { it.id })
     }
 
     private suspend fun launch(saved: SavedStateHandle = SavedStateHandle()): MainViewModel {

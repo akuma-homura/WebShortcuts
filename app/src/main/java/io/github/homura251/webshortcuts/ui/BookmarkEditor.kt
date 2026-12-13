@@ -66,7 +66,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderDestination
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
+import io.github.homura251.webshortcuts.data.BookmarkFolder
+import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.icons.CropRect
@@ -112,7 +117,11 @@ internal fun BookmarkEditor(
     browsers: List<BrowserOption> = emptyList(),
     onBrowserChange: (String?) -> Unit = {},
     onImportLocal: () -> Unit = {},
+    folders: List<BookmarkFolder> = emptyList(),
+    onFolderChange: (String?) -> Unit = {},
 ) {
+    val folderPaths = remember(folders) { LibraryFolders.displayPaths(folders) }
+    var showFolderPicker by rememberSaveable(state.id) { mutableStateOf(false) }
     var showBrowserPicker by rememberSaveable(state.id) { mutableStateOf(false) }
     var askDiscard by rememberSaveable(state.id) { mutableStateOf(false) }
     var roundPreview by rememberSaveable(state.id) { mutableStateOf(false) }
@@ -296,7 +305,16 @@ internal fun BookmarkEditor(
                         }
                         if (state.error != null) ErrorNotice(state.error)
 
-                        // 3. Launch Target & Tag Organization Connected Group
+                        AppFolderDestination(
+                            title = stringResource(R.string.folder_location),
+                            supporting = state.folderId?.let { folderPaths[it] }
+                                ?: stringResource(R.string.folder_ungrouped),
+                            onClick = { focusManager.clearFocus(); showFolderPicker = true },
+                            enabled = !state.saving && !state.importingFile,
+                            modifier = Modifier.testTag("editor_folder"),
+                        )
+
+                        // Launch target and labels are independent of the storage folder.
                         val tagNames = tags.filter { it.id in state.tagIds }.map { it.name } + state.newTagNames
                         val tagSummary = if (tagNames.isEmpty()) stringResource(R.string.bookmark_tags) else tagNames.joinToString(" · ")
                         if (state.isLocal) {
@@ -347,6 +365,16 @@ internal fun BookmarkEditor(
                 }
             }
         }
+        if (showFolderPicker) AppFolderPicker(
+            title = stringResource(R.string.folder_choose), folders = folders,
+            selected = state.folderId?.let { FolderDestination.Existing(it) },
+            busy = state.saving || state.importingFile,
+            onSelect = { destination ->
+                onFolderChange((destination as? FolderDestination.Existing)?.id)
+                showFolderPicker = false
+            },
+            onDismiss = { showFolderPicker = false },
+        )
         if (showBrowserPicker) BrowserPicker(state.browserPackage, browsers, onBrowserChange) { showBrowserPicker = false }
         if (askDiscard) {
             ExpressiveAlertDialog(

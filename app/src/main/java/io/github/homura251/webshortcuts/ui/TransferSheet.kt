@@ -35,6 +35,8 @@ import io.github.homura251.webshortcuts.core.designsystem.widget.AppImportButton
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppTransferText
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppTransferTextRole
+import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.transfer.ImportMode
 import io.github.homura251.webshortcuts.transfer.TransferFormat
@@ -71,7 +73,7 @@ fun TransferSheet(
     onModeChange: (ImportMode) -> Unit,
     onRestoreAppearance: (Boolean) -> Unit,
     onAutoGroup: (Boolean) -> Unit,
-    onDestinationFolder: (String?) -> Unit,
+    onDestinationFolder: (FolderDestination?) -> Unit,
     onCommit: () -> Unit,
     onRetry: () -> Unit,
     onChooseDestination: () -> Unit,
@@ -104,9 +106,19 @@ internal fun TransferContent(
     onRetry: () -> Unit = {},
     onChooseDestination: () -> Unit = {},
     onAutoGroup: (Boolean) -> Unit = {},
-    onDestinationFolder: (String?) -> Unit = {},
+    onDestinationFolder: (FolderDestination?) -> Unit = {},
 ) {
     var confirmReplace by remember(state.preview, state.destinationFolder, state.mode, state.phase) { mutableStateOf(false) }
+    val destination = remember(state.preview, state.destinationFolder) {
+        val selected = state.destinationFolder ?: return@remember null
+        val paths = LibraryFolders.displayPaths(state.preview?.availableFolders.orEmpty())
+        when (selected) {
+            is FolderDestination.Existing -> paths[selected.id]
+            is FolderDestination.New -> listOfNotNull(
+                selected.parentId?.let(paths::get), selected.name
+            ).joinToString(" / ")
+        }
+    }
     var showFolderPicker by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.phase) {
         if (state.phase in setOf(TransferPhase.IDLE, TransferPhase.ERROR, TransferPhase.RESULT)) showFolderPicker = false
@@ -156,6 +168,8 @@ internal fun TransferContent(
                 SupportingText(stringResource(R.string.transfer_backup_note))
             }
             TransferPhase.PREVIEW -> state.preview?.let { preview ->
+                val html = preview.format == TransferFormat.BOOKMARKS_HTML
+                val merge = state.mode == ImportMode.MERGE
                 TonalCard(Modifier.fillMaxWidth()) {
                     SectionHeader(stringResource(R.string.transfer_preview_title))
                     FlowRow(
@@ -179,7 +193,8 @@ internal fun TransferContent(
                         }
                     }
                     AppTransferText(
-                        stringResource(R.string.transfer_preview_counts, preview.itemCount, preview.duplicateCount, preview.skippedCount),
+                        stringResource(R.string.transfer_preview_counts, preview.itemCount,
+                            if (merge) preview.duplicateCount else preview.sourceDuplicates, preview.skippedCount),
                         role = AppTransferTextRole.COUNT,
                         modifier = Modifier.testTag("import_counts"),
                     )
@@ -190,50 +205,36 @@ internal fun TransferContent(
                             preview.localCount,
                         )
                     )
-                    if (state.mode == ImportMode.MERGE) SupportingText(stringResource(R.string.transfer_keep_local))
-                    if (preview.format == TransferFormat.BOOKMARKS_HTML) SupportingText(stringResource(R.string.transfer_html_note))
-                    if (state.mode == ImportMode.MERGE) {
-                        SupportingText(
-                            stringResource(
-                                if (preview.format == TransferFormat.BOOKMARKS_HTML) R.string.transfer_group_counts else R.string.transfer_tag_counts,
-                                preview.tagCount, preview.newTagCount, preview.tagUpdatedCount,
-                            ),
-                            Modifier.testTag("import_tag_counts"),
-                        )
-                    }
-                    if (state.mode == ImportMode.REPLACE) {
-                        SupportingText(
-                            stringResource(
-                                if (preview.format == TransferFormat.BOOKMARKS_HTML) R.string.transfer_group_total else R.string.transfer_tag_total,
-                                preview.tagCount,
-                            ),
-                            Modifier.testTag("import_tag_counts"),
-                        )
-                    }
-                    if (preview.format == TransferFormat.BOOKMARKS_HTML && preview.groupNames.isNotEmpty()) {
-                        SupportingText(
-                            stringResource(
-                                R.string.transfer_group_names,
-                                preview.groupNames.joinToString("、") + if (preview.tagCount > preview.groupNames.size) "…" else "",
-                            ),
+                    if (merge) SupportingText(stringResource(if (html) R.string.transfer_keep_html else R.string.transfer_keep_local))
+                    if (html) {
+                        val names = if (merge) preview.groupNames else preview.replacementGroupNames
+                        val added = if (merge) preview.newFolderCount else preview.folderCount - preview.localFolderCount
+                        SupportingText(stringResource(R.string.transfer_group_counts, added), Modifier.testTag("import_folder_counts"))
+                        if (names.isNotEmpty()) SupportingText(
+                            stringResource(R.string.transfer_group_names, names.joinToString("、", limit = 6, truncated = "…")),
                             Modifier.testTag("import_group_names"),
                         )
-                    }
-                    if (state.mode == ImportMode.REPLACE) {
+                        SupportingText(stringResource(R.string.transfer_html_note))
+                    } else {
                         SupportingText(
-                            stringResource(
-                                if (preview.tagCount == 0 && preview.localTagCount > 0) R.string.transfer_no_tags_replace
-                                else R.string.transfer_tags_replace
-                            )
+                            if (merge) stringResource(R.string.transfer_backup_folder_counts, preview.folderCount, preview.newFolderCount)
+                            else stringResource(R.string.transfer_backup_folder_total, preview.folderCount),
+                            Modifier.testTag("import_folder_counts"),
+                        )
+                        SupportingText(
+                            if (merge) stringResource(R.string.transfer_tag_counts, preview.tagCount, preview.newTagCount, preview.tagUpdatedCount)
+                            else stringResource(R.string.transfer_tag_total, preview.tagCount),
+                            Modifier.testTag("import_tag_counts"),
                         )
                     }
+                    if (!merge) SupportingText(stringResource(replacementNotice(state)))
                 }
                 if (preview.format == TransferFormat.BOOKMARKS_HTML && preview.itemCount > 0) {
                     ConnectedGroup {
                         AppFolderDestination(
                             title = stringResource(R.string.transfer_destination_folder),
-                            supporting = state.destinationFolder?.let {
-                                stringResource(R.string.transfer_destination_selected, it)
+                            supporting = destination?.let {
+                                stringResource(if (state.autoGroup) R.string.transfer_destination_parent else R.string.transfer_destination_selected, it)
                             } ?: stringResource(R.string.transfer_destination_empty),
                             onClick = { showFolderPicker = true },
                             index = 0,
@@ -255,19 +256,20 @@ internal fun TransferContent(
                 ExpressiveConnectedChoices(
                     options = listOf(
                         ExpressiveChoiceOption(ImportMode.MERGE, stringResource(R.string.transfer_merge), testTag = "import_merge"),
-                        ExpressiveChoiceOption(ImportMode.REPLACE, stringResource(R.string.transfer_replace), testTag = "import_replace"),
+                        ExpressiveChoiceOption(ImportMode.REPLACE, stringResource(if (html) R.string.transfer_replace_bookmarks else R.string.transfer_replace), testTag = "import_replace"),
                     ),
                     selected = state.mode,
                     onSelect = onModeChange,
                     fillWidth = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if ((if (state.mode == ImportMode.MERGE) preview.mergedTagCount else preview.tagCount) > LibraryTags.MAX_TAGS) {
-                    SupportingText(stringResource(
-                        if (preview.format == TransferFormat.BOOKMARKS_HTML) R.string.transfer_group_limit else R.string.transfer_tag_limit
-                    ))
+                if ((if (merge) preview.mergedTagCount else preview.tagCount) > LibraryTags.MAX_TAGS) {
+                    SupportingText(stringResource(R.string.transfer_tag_limit))
                 }
-                if (state.mode == ImportMode.MERGE && preview.mergeTooLarge) {
+                if ((if (merge) preview.mergedFolderCount else preview.folderCount) > LibraryFolders.MAX_FOLDERS) {
+                    SupportingText(stringResource(if (html) R.string.transfer_group_limit else R.string.transfer_backup_folder_limit))
+                }
+                if (if (merge) preview.mergeTooLarge else preview.replaceTooLarge) {
                     SupportingText(stringResource(R.string.transfer_merge_size_limit))
                 }
                 if (preview.hasAppearance) {
@@ -338,7 +340,7 @@ internal fun TransferContent(
         AppFolderPicker(
             title = stringResource(R.string.transfer_destination_folder),
             folders = state.preview.availableFolders,
-            selectedName = state.destinationFolder,
+            selected = state.destinationFolder,
             allowCreate = true,
             onSelect = {
                 showFolderPicker = false
@@ -357,18 +359,13 @@ internal fun TransferContent(
                     verticalArrangement = Arrangement.spacedBy(AppSpacing.compact),
                 ) {
                     Text(stringResource(R.string.transfer_replace_body, state.preview?.localCount ?: 0, state.preview?.itemCount ?: 0))
-                    state.destinationFolder?.let {
-                        Text(stringResource(R.string.transfer_destination_selected, it))
+                    destination?.let {
+                        Text(stringResource(if (state.autoGroup) R.string.transfer_destination_parent else R.string.transfer_destination_selected, it))
                     }
-                    Text(
-                        stringResource(
-                            if (state.preview?.tagCount == 0 && (state.preview?.localTagCount ?: 0) > 0) {
-                                R.string.transfer_no_tags_replace
-                            } else {
-                                R.string.transfer_tags_replace
-                            }
-                        )
-                    )
+                    if (state.preview?.format == TransferFormat.BACKUP_ZIP) {
+                        Text(stringResource(R.string.transfer_backup_folder_total, state.preview.folderCount))
+                    }
+                    Text(stringResource(replacementNotice(state)))
                 }
             },
             confirmButton = {
@@ -385,6 +382,12 @@ internal fun TransferContent(
             },
         )
     }
+}
+
+private fun replacementNotice(state: TransferUiState): Int = when {
+    state.preview?.format == TransferFormat.BOOKMARKS_HTML -> R.string.transfer_html_replace
+    state.preview?.tagCount == 0 && state.preview.localTagCount > 0 -> R.string.transfer_no_tags_replace
+    else -> R.string.transfer_tags_replace
 }
 
 @Composable

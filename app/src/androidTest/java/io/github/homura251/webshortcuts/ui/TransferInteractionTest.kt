@@ -12,7 +12,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.BookmarkFolder
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.transfer.ImportMode
 import io.github.homura251.webshortcuts.transfer.ImportPreview
 import io.github.homura251.webshortcuts.transfer.TransferFormat
@@ -29,7 +30,7 @@ class TransferInteractionTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun importedUrlsCanChooseExistingOrNewFolderWithoutCommittingEarly() {
-        val folder = BookmarkTag("reading", "阅读")
+        val folder = BookmarkFolder("reading", "阅读")
         val preview = ImportPreview(TransferFormat.BOOKMARKS_HTML, 2, 2, 0, 0, 0, false,
             availableFolders = listOf(folder))
         var state by mutableStateOf(TransferUiState(visible = true, phase = TransferPhase.PREVIEW, preview = preview))
@@ -40,34 +41,34 @@ class TransferInteractionTest {
         } }
         compose.onNodeWithTag("import_destination_folder").performScrollTo().performClick()
         compose.onNodeWithTag("folder_select_reading").performClick()
-        compose.onNodeWithTag("import_destination_folder").assertTextContains("阅读 · 应用到全部导入网址")
+        compose.onNodeWithTag("import_destination_folder").assertTextContains("在「阅读」内自动分组")
         compose.onNodeWithTag("import_destination_folder").performClick()
         compose.onNodeWithTag("folder_search").performTextInput("项目文档")
         compose.onNodeWithTag("folder_create").performClick()
-        compose.runOnIdle { assertEquals("项目文档", state.destinationFolder); assertEquals(0, commits.get()) }
+        compose.runOnIdle { assertEquals(FolderDestination.New("项目文档"), state.destinationFolder); assertEquals(0, commits.get()) }
         compose.onNodeWithTag("confirm_import").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(1, commits.get()) }
     }
 
     @Test fun htmlAutoGroupingSwitchUpdatesThePreviewBeforeImportCanContinue() {
         val grouped = ImportPreview(TransferFormat.BOOKMARKS_HTML, 5, 3, 2, 0, 4, false,
-            tagCount = 2, newTagCount = 1, tagUpdatedCount = 2, groupNames = listOf("工作", "example.com"))
+            folderCount = 2, newFolderCount = 1, groupNames = listOf("工作", "example.com"))
         var state by mutableStateOf(TransferUiState(visible = true, phase = TransferPhase.PREVIEW, preview = grouped))
         compose.setContent { WebShortcutsTheme(dynamicColor = false) {
             TransferContent(state, onAutoGroup = {
                 state = state.copy(autoGroup = it, phase = TransferPhase.GROUPING, progress = TransferProgress("正在更新分组…"))
             })
         } }
-        compose.onNodeWithTag("import_group_names").assertTextContains("分组预览：工作、example.com")
+        compose.onNodeWithTag("import_group_names").assertTextContains("导入位置：工作、example.com")
         compose.onNodeWithTag("import_auto_group").performScrollTo().assertIsOn().performClick()
         compose.onNodeWithTag("confirm_import").assertDoesNotExist()
         compose.runOnIdle {
             state = state.copy(phase = TransferPhase.PREVIEW,
-                preview = grouped.copy(tagCount = 0, newTagCount = 0, tagUpdatedCount = 0, groupNames = emptyList()))
+                preview = grouped.copy(folderCount = 0, newFolderCount = 0, groupNames = emptyList()))
         }
         compose.onNodeWithTag("import_auto_group").performScrollTo().assertIsOff()
         compose.onNodeWithTag("import_group_names").assertDoesNotExist()
-        compose.onNodeWithTag("import_tag_counts").assertTextContains("分组 0 个（保存为标签）；合并将新增 0 个标签，并为 0 条重复收藏补充标签。")
+        compose.onNodeWithTag("import_folder_counts").assertTextContains("将新建 0 个文件夹。")
     }
 
     @Test fun replacementRequiresASecondConfirmationAndAppearanceDefaultsOff() {

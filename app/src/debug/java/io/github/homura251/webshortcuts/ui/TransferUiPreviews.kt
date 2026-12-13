@@ -37,7 +37,8 @@ fun TransferLargeFontPreview() = TransferPreview(
     TransferUiState(
         visible = true,
         phase = TransferPhase.PREVIEW,
-        preview = ImportPreview(TransferFormat.BOOKMARKS_HTML, 24, 20, 4, 2, 12, false),
+        preview = ImportPreview(TransferFormat.BOOKMARKS_HTML, 24, 20, 4, 2, 12, false,
+            folderCount = 3, newFolderCount = 3, groupNames = listOf("工作 / 文档", "example.com")),
     )
 )
 

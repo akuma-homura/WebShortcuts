@@ -19,9 +19,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.BookmarkFolder
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
-import io.github.homura251.webshortcuts.data.TagSortField
+import io.github.homura251.webshortcuts.data.FolderSortField
 import io.github.homura251.webshortcuts.icons.IconProcessor
 import io.github.homura251.webshortcuts.icons.IconResolver
 import io.github.homura251.webshortcuts.icons.IconStore
@@ -45,8 +47,9 @@ class FolderNavigationInteractionTest {
 
     @Test fun folderTabOpensAnInPageDirectoryThenShowsOnlyTheChosenFolder() {
         val folders = listOf(
-            BookmarkTag("docs", "开发文档"), BookmarkTag("design", "设计参考"),
-            BookmarkTag("reading", "稍后阅读"), BookmarkTag("travel", "旅行计划"),
+            BookmarkFolder("docs", "开发文档"), BookmarkFolder("design", "设计参考"),
+            BookmarkFolder("reading", "稍后阅读"), BookmarkFolder("travel", "旅行计划"),
+            BookmarkFolder("apis", "API 参考", "docs"),
         )
         val items = listOf(
             Triple("Kotlin 语言文档", "https://kotlinlang.org/", setOf("docs")),
@@ -56,10 +59,11 @@ class FolderNavigationInteractionTest {
         ).mapIndexed { index, (title, url, tags) ->
             BookmarkItem(
                 id = "page-$index", title = title, url = url, createdAt = index + 1L,
-                selectedIconSource = IconSourceMode.GENERATED, tagIds = tags,
+                selectedIconSource = IconSourceMode.GENERATED, folderId = tags.firstOrNull(),
+                tagIds = if (index == 1 || index == 2) setOf("learn") else emptySet(),
             )
         }
-        compose.showLibrary(HomeUiState(loading = false, bookmarks = items, tags = folders))
+        compose.showLibrary(HomeUiState(loading = false, bookmarks = items, folders = folders, tags = listOf(BookmarkTag("learn", "学习"))))
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         compose.onNodeWithTag("nav_bookmarks").assert(tab).assertIsSelected()
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
@@ -77,13 +81,19 @@ class FolderNavigationInteractionTest {
         compose.onAllNodesWithTag("library_title").assertAny(hasText("开发文档"))
         compose.onNodeWithTag("nav_folders").assertIsSelected()
         compose.onNodeWithTag("add_bookmark").assertIsEnabled()
-        compose.onNodeWithTag("bookmark_card_page-1").assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_page-1").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("bookmark_card_page-2").assertDoesNotExist()
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithTag("bookmark_icon_page-1", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
         compose.capture("home_screen", "18_folder_home.png")
+        compose.onNodeWithTag("card_tag_learn").performScrollTo().performClick()
+        compose.onAllNodesWithTag("library_title").assertAny(hasText("开发文档"))
+        compose.onNodeWithTag("bookmark_card_page-0").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_page-2").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_page-1").performScrollTo().assertIsDisplayed()
+        compose.capture("home_screen", "33_folder_label_filter.png")
     }
 }
 
@@ -99,6 +109,10 @@ private fun ComposeContentTestRule.showLibrary(initial: HomeUiState, darkTheme: 
                 onUpdateShortcut = {}, onRefresh = {}, onRefreshAll = {}, onDelete = {},
                 onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                 onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
+                tagActions = TagActions(
+                    filter = { home = home.copy(tagFilter = it) },
+                    toggleFilter = { home = home.copy(tagFilter = home.tagFilter.toggle(it)) },
+                ),
                 onPageChange = { home = home.selectPage(it) },
                 onOpenFolder = { home = home.openFolder(it) },
                 onFolderQueryChange = { home = home.copy(folderQuery = it) },
@@ -118,16 +132,16 @@ class FolderLargeTextInteractionTest {
     }
 
     @Test fun largeTextLeavesBothLastRowsTouchableAboveTheNavigationAndAddButton() {
-        val folders = (1..2000).map { BookmarkTag("id-$it", "项目资料 / $it") }
+        val folders = (1..2000).map { BookmarkFolder("id-$it", "项目资料 / $it") }
         val items = (1..20).map {
             BookmarkItem(
                 id = "page-$it", title = "阅读清单 $it", url = "https://example.org/$it", createdAt = it.toLong(),
-                selectedIconSource = IconSourceMode.GENERATED, tagIds = setOf("id-2000"),
+                selectedIconSource = IconSourceMode.GENERATED, folderId = "id-2000",
             )
         }
         compose.showLibrary(
-            HomeUiState(loading = false, bookmarks = items, tags = folders,
-                sorting = LibrarySortPreferences(tags = TagSortField.MANUAL)),
+            HomeUiState(loading = false, bookmarks = items, folders = folders,
+                sorting = LibrarySortPreferences(folders = FolderSortField.MANUAL)),
             darkTheme = true,
         )
         assertLargeText("nav_folders")
@@ -187,18 +201,18 @@ class FolderLargeTextInteractionTest {
         compose.onNodeWithTag("folder_create").assertIsDisplayed().performClick()
         compose.onNodeWithTag("import_destination_folder").performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
-            assertEquals("项目资料", state.destinationFolder)
+            assertEquals(FolderDestination.New("项目资料"), state.destinationFolder)
             assertEquals(0, commits)
         }
     }
 
     @Test fun largeTextCanReachTheEndOfTheImportFolderPicker() {
-        val folders = (1..2000).map { BookmarkTag("id-$it", "工作 / 资料 / $it") }
-        var selected: String? = null
+        val folders = (1..2000).map { BookmarkFolder("id-$it", "工作 / 资料 / $it") }
+        var selected: FolderDestination? = null
         compose.setContent {
             WebShortcutsTheme(darkTheme = true, dynamicColor = false) {
                 AppFolderPicker(
-                    title = "导入到文件夹", folders = folders, selectedName = null, allowCreate = true,
+                    title = "导入到文件夹", folders = folders, selected = null, allowCreate = true,
                     onSelect = { selected = it }, onDismiss = {},
                 )
             }
@@ -207,7 +221,7 @@ class FolderLargeTextInteractionTest {
         compose.onNodeWithTag("folder_search").assertIsDisplayed()
         compose.onNodeWithTag("folder_list").performScrollToKey("id-2000")
         compose.onNodeWithTag("folder_select_id-2000").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals("工作 / 资料 / 2000", selected) }
+        compose.runOnIdle { assertEquals(FolderDestination.Existing("id-2000"), selected) }
     }
 }
 

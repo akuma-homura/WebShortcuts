@@ -5,12 +5,6 @@ import java.util.UUID
 
 data class BookmarkTag(val id: String = UUID.randomUUID().toString(), val name: String)
 
-/** Catalog and associations always form one persisted, observable transaction. */
-data class LibrarySnapshot(
-    val bookmarks: List<BookmarkItem> = emptyList(),
-    val tags: List<BookmarkTag> = emptyList(),
-)
-
 data class TagChanges(
     val addIds: Set<String> = emptySet(),
     val removeIds: Set<String> = emptySet(),
