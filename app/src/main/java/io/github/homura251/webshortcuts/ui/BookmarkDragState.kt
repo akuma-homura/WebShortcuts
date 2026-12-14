@@ -259,6 +259,7 @@ internal fun Modifier.excludeFromBookmarkDrag(drag: BookmarkDragState?, key: Str
 }
 
 
+@Composable
 internal fun Modifier.libraryDropTarget(
     drag: BookmarkDragState?,
     key: String,
