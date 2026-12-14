@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
@@ -112,7 +110,6 @@ internal fun FolderDialogs(
             val creating = prompt as? FolderPrompt.New
             val ids = creating?.ids.orEmpty()
             val parent = creating?.parent ?: editing?.parentId
-            val focus = remember { FocusRequester() }
             var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
             val duplicate = home.folders.any {
                 it.id != editing?.id && it.parentId == parent && it.name.equals(name.trim(), ignoreCase = true)
@@ -132,9 +129,8 @@ internal fun FolderDialogs(
                 onDismissRequest = dismiss,
                 title = { Text(stringResource(if (editing == null) R.string.folder_new else R.string.folder_rename)) },
                 text = {
-                    LaunchedEffect(Unit) { focus.requestFocus() }
                     ExpressiveTextField(name, { name = it.take(80) }, stringResource(R.string.folder_name),
-                        modifier = Modifier.testTag("folder_name").focusRequester(focus), isError = duplicate,
+                        modifier = Modifier.testTag("folder_name"), isError = duplicate,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { save() }),
                         supportingText = if (duplicate) stringResource(R.string.folder_name_taken) else null)
