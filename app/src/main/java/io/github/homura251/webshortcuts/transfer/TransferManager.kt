@@ -8,6 +8,7 @@ import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.nextImageVersion
 import io.github.homura251.webshortcuts.data.BookmarkRepository
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.icons.IconPolicy
 import io.github.homura251.webshortcuts.icons.IconStore
 import io.github.homura251.webshortcuts.icons.StoredIconBytes
@@ -101,6 +102,8 @@ class TransferManager(
         ImportPreview(prepared.format, prepared.parsed.items.size, merged.incoming.size,
             duplicateCount + prepared.parsed.duplicateCount, prepared.parsed.invalidCount, current.bookmarks.size,
             prepared.parsed.appearance != null, prepared.parsed.exportedAt, prepared.parsed.warnings,
+            folderCount = prepared.parsed.folders.size, localFolderCount = current.folders.size,
+            folderMergeError = runCatching { LibraryFolders.validate(merged.library) }.exceptionOrNull()?.message,
             tagCount = prepared.parsed.tags.size, newTagCount = merged.addedTags,
             tagUpdatedCount = merged.updatedBookmarks, localTagCount = current.tags.size, mergedTagCount = merged.library.tags.size)
     }
@@ -121,13 +124,14 @@ class TransferManager(
                 val incoming = if (mode == ImportMode.REPLACE) prepared.parsed.items else merged.incoming
                 val retained = if (mode == ImportMode.MERGE) merged.retained else emptyList()
                 val tags = if (mode == ImportMode.REPLACE) prepared.parsed.tags else merged.library.tags
+                val folders = if (mode == ImportMode.REPLACE) prepared.parsed.folders else merged.library.folders
                 val duplicates = prepared.parsed.duplicateCount + if (mode == ImportMode.MERGE)
                     prepared.parsed.items.size - incoming.size - merged.updatedBookmarks else 0
                 val oldVersions = before.associate { it.id to it.imageVersion }
                 val versioned = incoming.map { item ->
                     item.copy(imageVersion = nextImageVersion(maxOf(item.imageVersion, oldVersions[item.id] ?: 0)))
                 }
-                val tentative = LibrarySnapshot(versioned + retained, tags)
+                val tentative = LibrarySnapshot(versioned + retained, tags, folders)
                 require(BookmarkCodec.encode(tentative).toByteArray(Charsets.UTF_8).size <= BookmarkCodec.MAX_JSON_BYTES) { "导入后收藏数据超过 4 MiB" }
                 var committed = false
                 val warnings = prepared.parsed.warnings.toMutableList()
@@ -147,7 +151,7 @@ class TransferManager(
                         customOriginalPath = item.customOriginalPath?.let(restored::getValue),
                         localFileName = item.localFileName?.let { restored.getValue("pages/$it") }) }
                     val after = imported + retained
-                    val afterLibrary = LibrarySnapshot(after, tags)
+                    val afterLibrary = LibrarySnapshot(after, tags, folders)
                     progress(TransferProgress("正在保存收藏…"))
                     // Existing duplicates do not get re-saved or a new version during merge.
                     if (afterLibrary != beforeLibrary) repository.replaceAll(afterLibrary)
@@ -220,7 +224,7 @@ class TransferManager(
                     customImagePath = it.customImagePath?.takeIf(assets::containsKey),
                     customOriginalPath = it.customOriginalPath?.takeIf(assets::containsKey)) }
                 val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags) { jobContext.ensureActive() }
+                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags, library.folders) { jobContext.ensureActive() }
             }
             val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
             val filename = "WebShortcuts-${if (format == TransferFormat.BACKUP_ZIP) "backup" else "bookmarks"}-$timestamp.${format.extension}"

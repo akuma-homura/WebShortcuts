@@ -9,6 +9,7 @@ data class BookmarkTag(val id: String = UUID.randomUUID().toString(), val name: 
 data class LibrarySnapshot(
     val bookmarks: List<BookmarkItem> = emptyList(),
     val tags: List<BookmarkTag> = emptyList(),
+    val folders: List<BookmarkFolder> = emptyList(),
 )
 
 data class TagChanges(

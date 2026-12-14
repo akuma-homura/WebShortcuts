@@ -31,6 +31,39 @@ class BookmarkRepositoryTest {
         listOf(metadata, File(metadata.path + ".bak"), File(metadata.path + ".new")).forEach { it.delete() }
     }
 
+    @Test fun folderOperationsKeepOriginalsAndNeverPartiallyCommit() = runTest {
+        val a = BookmarkItem("a", "A", "https://example.test/", browserPackage = "com.example.work")
+        val b = a.copy(id = "b", browserPackage = "com.example.personal")
+        metadata.writeText(BookmarkCodec.encode(listOf(a, b)))
+        val original = metadata.readText()
+        val repo = BookmarkRepository(context)
+        repo.load()
+        assertEquals(original, metadata.readText())
+        repo.createFolder("Parent", null)
+        val parent = repo.library.value.folders.single().id
+        repo.createFolder("Child", parent)
+        val child = repo.library.value.folders.last().id
+        repo.moveBookmarks(setOf(a.id), child)
+        val tag = repo.createTag("Shared")
+        repo.applyTags(setOf(a.id, b.id), TagChanges(addIds = setOf(tag.id)))
+        repo.renameFolder(child, "Renamed")
+        val before = repo.library.value
+        assertTrue(runCatching { repo.moveFolder(parent, child) }.isFailure)
+        assertTrue(runCatching { repo.moveBookmarks(setOf("a", "missing"), parent) }.isFailure)
+        assertEquals(before, repo.library.value)
+        val restored = BookmarkRepository(context)
+        restored.load()
+        assertEquals(before, restored.library.value)
+        restored.removeFolder(parent)
+        assertNull(restored.library.value.folders.single().parentId)
+        restored.removeFolder(child)
+        val items = restored.library.value.bookmarks
+        assertEquals(listOf(a.browserPackage, b.browserPackage), items.map { it.browserPackage })
+        assertTrue(items.all { it.tagIds == setOf(tag.id) && it.folderId == null })
+        assertTrue(restored.library.value.folders.isEmpty())
+        assertEquals(5, org.json.JSONObject(metadata.readText()).getInt("schemaVersion"))
+    }
+
     @Test fun `save update reload and delete preserve stable identity and custom mode`() = runTest {
         val repository = BookmarkRepository(context)
         val initial = BookmarkItem(title = "Example", url = "example.com", createdAt = 10, updatedAt = 10)

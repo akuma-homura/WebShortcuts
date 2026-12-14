@@ -52,7 +52,7 @@ class BookmarkRepository(context: Context) {
             val updated = old.toMutableList().apply {
                 if (index < 0) add(0, normalized) else set(index, normalized)
             }
-            writeToDisk(LibrarySnapshot(updated, tags))
+            writeToDisk(mutableLibrary.value.copy(bookmarks = updated, tags = tags))
         }
     }
 
@@ -148,10 +148,48 @@ class BookmarkRepository(context: Context) {
                     item.copy(tagIds = next, updatedAt = System.currentTimeMillis())
                 }
             }
-            val updated = LibrarySnapshot(items, tags)
+            val updated = old.copy(bookmarks = items, tags = tags)
             if (updated != old) writeToDisk(updated)
             changed
         }
+    }
+
+    private suspend fun updateFolders(transform: (LibrarySnapshot) -> LibrarySnapshot) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val old = mutableLibrary.value
+            val next = transform(old)
+            if (old != next) writeToDisk(next) // encode validates the entire tree before opening AtomicFile
+        }
+    }
+
+    suspend fun createFolder(name: String, parentId: String?) = updateFolders { old ->
+        old.copy(folders = old.folders + BookmarkFolder(name = LibraryFolders.name(name), parentId = parentId))
+    }
+
+    suspend fun renameFolder(id: String, name: String) = changeFolder(id) { it.copy(name = LibraryFolders.name(name)) }
+
+    suspend fun moveFolder(id: String, parentId: String?) = changeFolder(id) { it.copy(parentId = parentId) }
+
+    private suspend fun changeFolder(id: String, change: (BookmarkFolder) -> BookmarkFolder) = updateFolders { old ->
+        require(old.folders.any { it.id == id }) { "文件夹已被移除" }
+        old.copy(folders = old.folders.map { if (it.id == id) change(it) else it })
+    }
+
+    /** Dissolve, never cascade. Colliding sibling names abort the entire transaction. */
+    suspend fun removeFolder(id: String) = updateFolders { old ->
+        val folder = requireNotNull(old.folders.find { it.id == id }) { "文件夹已被移除" }
+        old.copy(
+            folders = old.folders.filterNot { it.id == id }.map {
+                if (it.parentId == id) it.copy(parentId = folder.parentId) else it
+            },
+            bookmarks = old.bookmarks.map { if (it.folderId == id) it.copy(folderId = folder.parentId) else it },
+        )
+    }
+
+    suspend fun moveBookmarks(ids: Set<String>, destination: String?) = updateFolders { old ->
+        require(ids.isNotEmpty() && old.bookmarks.count { it.id in ids } == ids.size) { "所选收藏已发生变化" }
+        old.copy(bookmarks = old.bookmarks.map { if (it.id in ids) it.copy(folderId = destination) else it })
     }
 
     suspend fun reorderBookmarks(baseOrder: List<String>, orderedScope: List<String>) = withContext(Dispatchers.IO) {
@@ -211,7 +249,8 @@ class BookmarkRepository(context: Context) {
     }
 
     private fun writeToDisk(snapshot: LibrarySnapshot) {
-        val committed = snapshot.copy(bookmarks = snapshot.bookmarks.map { it.copy(tagIds = it.tagIds.toSet()) }, tags = snapshot.tags.toList())
+        val committed = snapshot.copy(bookmarks = snapshot.bookmarks.map { it.copy(tagIds = it.tagIds.toSet()) }, tags = snapshot.tags.toList(),
+            folders = snapshot.folders.toList())
         val bytes = BookmarkCodec.encode(committed).toByteArray(Charsets.UTF_8)
         require(bytes.size <= BookmarkCodec.MAX_JSON_BYTES) { "收藏文件超过安全存储上限" }
         val stream = metadata.startWrite()

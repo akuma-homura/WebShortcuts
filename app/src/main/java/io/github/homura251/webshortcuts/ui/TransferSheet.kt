@@ -211,6 +211,13 @@ internal fun TransferContent(
                     fillWidth = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (preview.folderCount > 0 || preview.localFolderCount > 0) {
+                    SupportingText(stringResource(
+                        if (state.mode == ImportMode.MERGE) R.string.folder_merge_info else R.string.folder_replace_info,
+                        preview.folderCount, preview.localFolderCount,
+                    ))
+                    if (state.mode == ImportMode.MERGE) preview.folderMergeError?.let { SupportingText(it) }
+                }
                 if (state.mode == ImportMode.MERGE && preview.mergedTagCount > 2000) SupportingText(stringResource(R.string.transfer_tag_limit))
                 if (preview.hasAppearance) {
                     ConnectedSwitchItem(

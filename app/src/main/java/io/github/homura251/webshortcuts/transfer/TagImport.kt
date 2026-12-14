@@ -3,6 +3,7 @@ package io.github.homura251.webshortcuts.transfer
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.LibraryTags
+import io.github.homura251.webshortcuts.data.LibraryFolders
 
 /** Preview and commit share the same deterministic ID/name mapping. */
 internal data class TagImport(
@@ -25,7 +26,11 @@ internal data class TagImport(
                 mapping[incoming.id] = match.id
             }
             val existing = local.bookmarks.associateBy { if (format == TransferFormat.BACKUP_ZIP) it.id else it.url }
-            val mapped = parsed.items.map { it.copy(tagIds = it.tagIds.mapTo(linkedSetOf(), mapping::getValue)) }
+            val (folders, folderIds) = LibraryFolders.merge(local.folders, parsed.folders)
+            val mapped = parsed.items.map {
+                it.copy(tagIds = it.tagIds.mapTo(linkedSetOf(), mapping::getValue),
+                    folderId = it.folderId?.let(folderIds::getValue))
+            }
             val incoming = mapped.filter { (if (format == TransferFormat.BACKUP_ZIP) it.id else it.url) !in existing }
             val additions = if (format == TransferFormat.BACKUP_ZIP) mapped.associate { it.id to it.tagIds } else emptyMap()
             var updated = 0
@@ -36,7 +41,7 @@ internal data class TagImport(
                     item.copy(tagIds = union, updatedAt = System.currentTimeMillis())
                 }
             }
-            return TagImport(LibrarySnapshot(incoming + retained, tags), incoming, retained, tags.size - local.tags.size, updated)
+            return TagImport(LibrarySnapshot(incoming + retained, tags, folders), incoming, retained, tags.size - local.tags.size, updated)
         }
     }
 }

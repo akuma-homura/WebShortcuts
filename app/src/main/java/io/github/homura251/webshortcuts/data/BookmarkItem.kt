@@ -37,6 +37,7 @@ data class BookmarkItem(
     val browserPackage: String? = null,
     val localFileName: String? = null,
     val localDisplayName: String? = null,
+    val folderId: String? = null,
 ) {
     val isLocal: Boolean get() = sourceType != BookmarkSourceType.WEB
 }

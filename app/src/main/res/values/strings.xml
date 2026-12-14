@@ -79,4 +79,6 @@
     <string name="crop_center">1:1 居中</string>
     <string name="crop_hint">保留完整图片，或居中截取正方形。</string>
     <string name="processing_image">正在处理图片…</string>
+    <string name="folder_merge_info">导入 %1$d 个文件夹，保留本机 %2$d 个文件夹。重复收藏保留本机位置。</string>
+    <string name="folder_replace_info">将用备份中的 %1$d 个文件夹替换本机 %2$d 个文件夹及其内容。</string>
 </resources>

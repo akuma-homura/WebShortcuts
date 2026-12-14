@@ -7,7 +7,7 @@ import io.github.homura251.webshortcuts.icons.CropRect
 
 /** Pure serialization, kept separate from Android I/O for deterministic migration tests. */
 object BookmarkCodec {
-    const val SCHEMA_VERSION = 5
+    const val SCHEMA_VERSION = 6
     const val MAX_BOOKMARKS = 2000
     const val MAX_JSON_BYTES = 4 * 1024 * 1024
     private val iconPath = Regex("icons/(auto|custom)/[a-zA-Z0-9._-]+\\.(webp|png)")
@@ -27,6 +27,7 @@ object BookmarkCodec {
             validate(item)
             records.put(JSONObject().apply {
                 put("id", item.id)
+                item.folderId?.let { put("folderId", it) }
                 put("title", item.title)
                 put("url", item.url)
                 put("sourceType", item.sourceType.name)
@@ -52,7 +53,15 @@ object BookmarkCodec {
         }
         val tags = JSONArray()
         library.tags.forEach { tags.put(JSONObject().put("id", it.id).put("name", it.name)) }
-        return JSONObject().put("schemaVersion", SCHEMA_VERSION).put("bookmarks", records).put("tags", tags).toString()
+        val root = JSONObject().put("bookmarks", records).put("tags", tags)
+        // Folder-free exports are also readable by v5 clients.
+        if (library.folders.isEmpty()) return root.put("schemaVersion", 5).toString()
+        val folders = JSONArray()
+        library.folders.forEach { folder ->
+            folders.put(JSONObject().put("id", folder.id).put("name", folder.name)
+                .put("parentId", folder.parentId ?: JSONObject.NULL))
+        }
+        return root.put("schemaVersion", SCHEMA_VERSION).put("folders", folders).toString()
     }
 
     fun decode(json: String): List<BookmarkItem> = decodeLibrary(json).bookmarks
@@ -62,6 +71,7 @@ object BookmarkCodec {
         require(trimmed.isNotEmpty()) { "收藏数据为空或已损坏" }
         var version = 1
         var tags = emptyList<BookmarkTag>()
+        var folders = emptyList<BookmarkFolder>()
         val records = if (trimmed.startsWith('[')) JSONArray(trimmed) else {
             val root = JSONObject(trimmed)
             version = root.optInt("schemaVersion", 1)
@@ -72,6 +82,14 @@ object BookmarkCodec {
                 tags = (0 until catalog.length()).map { i -> catalog.getJSONObject(i).let {
                     BookmarkTag(it.getString("id"), it.getString("name"))
                 } }
+            }
+            if (version >= 6) {
+                val entries = root.getJSONArray("folders")
+                require(entries.length() <= LibraryFolders.LIMIT) { "文件夹数量超过上限" }
+                folders = (0 until entries.length()).map { index ->
+                    val entry = entries.getJSONObject(index)
+                    BookmarkFolder(entry.getString("id"), entry.getString("name"), entry.folderReference("parentId"))
+                }
             }
             root.getJSONArray("bookmarks")
         }
@@ -95,6 +113,7 @@ object BookmarkCodec {
                 else IconSourceMode.entries.firstOrNull { it.name == modeName } ?: IconSourceMode.AUTO
             BookmarkItem(
                 id = id,
+                folderId = if (version >= 6) record.folderReference("folderId") else null,
                 title = record.nullableString("title") ?: record.nullableString("name")
                     ?: record.nullableString("localDisplayName")?.take(160) ?: URIHostFallback.host(url),
                 url = url,
@@ -125,10 +144,16 @@ object BookmarkCodec {
                 },
             ).also(::validate)
         }
-        return LibrarySnapshot(items, tags).also(::validate)
+        return LibrarySnapshot(items, tags, folders).also(::validate)
+    }
+
+    private fun JSONObject.folderReference(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return (get(key) as? String)?.also(::validateId) ?: error("文件夹引用无效")
     }
 
     fun validate(library: LibrarySnapshot) {
+        LibraryFolders.validate(library)
         require(library.tags.size <= LibraryTags.MAX_TAGS) { "标签数量超过支持的上限" }
         require(library.tags.map { it.id }.toSet().size == library.tags.size) { "标签 ID 重复" }
         require(library.tags.map { LibraryTags.key(it.name) }.toSet().size == library.tags.size) { "标签名称重复" }

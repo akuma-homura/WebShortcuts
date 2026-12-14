@@ -1,6 +1,7 @@
 package io.github.homura251.webshortcuts.transfer
 
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
 import java.io.File
@@ -54,8 +55,11 @@ data class ImportPreview(
     val tagUpdatedCount: Int = 0,
     val localTagCount: Int = 0,
     val mergedTagCount: Int = 0,
+    val folderCount: Int = 0,
+    val localFolderCount: Int = 0,
+    val folderMergeError: String? = null,
 ) {
-    val canMerge get() = localCount + newCount <= 2000 && mergedTagCount <= 2000 && (format == TransferFormat.BACKUP_ZIP || itemCount > 0 || duplicateCount > 0)
+    val canMerge get() = folderMergeError == null && localCount + newCount <= 2000 && mergedTagCount <= 2000 && (format == TransferFormat.BACKUP_ZIP || itemCount > 0 || duplicateCount > 0)
     val canReplace get() = format == TransferFormat.BACKUP_ZIP || itemCount > 0
 }
 
@@ -86,6 +90,7 @@ internal data class ParsedImport(
     val exportedAt: Long? = null,
     val warnings: List<String> = emptyList(),
     val tags: List<BookmarkTag> = emptyList(),
+    val folders: List<BookmarkFolder> = emptyList(),
 )
 
 internal data class PreparedImport(

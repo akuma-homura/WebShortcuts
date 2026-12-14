@@ -43,6 +43,30 @@ class TagTransferTest {
         container = AppContainer(context)
     }
 
+    @Test fun zipKeepsFolderPathsAndMergesWithoutDuplicatingSameIdOrCollapsingSameUrl() = runBlocking {
+        val parent = BookmarkFolder("remote", "Work")
+        val child = BookmarkFolder("child", "Docs", parent.id)
+        val other = item.copy(id = "other", folderId = child.id)
+        val source = LibrarySnapshot(listOf(item.copy(folderId = parent.id), other), listOf(localTag), listOf(child, parent))
+        repo.replaceAll(source)
+        val zip = manager.prepareExport(TransferFormat.BACKUP_ZIP, token()) {}
+        val uri = Uri.fromFile(File(context.cacheDir, "transfers/${zip.token}/export.zip"))
+        val local = BookmarkFolder("local", "WORK")
+        repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag), listOf(local)))
+        val merge = token()
+        assertEquals(2, manager.prepareImport(uri, merge) {}.folderCount)
+        manager.commitImport(merge, ImportMode.MERGE, false) {}
+        assertEquals(2, repo.library.value.bookmarks.size)
+        assertNull(repo.find(item.id)!!.folderId)
+        assertEquals(child.id, repo.find(other.id)!!.folderId)
+        assertEquals(listOf(local, child.copy(parentId = local.id)), repo.library.value.folders)
+        val replace = token()
+        manager.prepareImport(uri, replace) {}
+        manager.commitImport(replace, ImportMode.REPLACE, false) {}
+        assertEquals(source.folders, repo.library.value.folders)
+        assertEquals(source.bookmarks.map { it.folderId }, repo.library.value.bookmarks.map { it.folderId })
+    }
+
     @Test fun backupsKeepManualOrderWhileSortPreferencesRemainLocalEvenWhenRestoringAppearance() = runBlocking {
         val second = item.copy(id = "second", title = "Zebra", url = "https://zebra.test/")
         val empty = BookmarkTag("empty", "Empty")
