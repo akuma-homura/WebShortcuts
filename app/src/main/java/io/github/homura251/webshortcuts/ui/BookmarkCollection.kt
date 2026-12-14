@@ -52,6 +52,7 @@ import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.core.designsystem.widget.appBookmarkPlacement
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.LibraryOrdering
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.icons.IconResolver
@@ -144,6 +145,7 @@ internal fun BookmarkCollection(
             .filter { it.parentId == state.activeFolder?.id }
     }
     val folderCounts = remember(state.bookmarks) { LibraryOrdering.folderCounts(state.bookmarks) }
+    val folderPaths = remember(state.folders) { LibraryFolders.displayPaths(state.folders) }
     val childCounts = remember(state.folders) { state.folders.groupingBy { it.parentId }.eachCount() }
     val scopeBookmarks = remember(state.bookmarks, state.activeFolder) {
         state.bookmarks.filter { state.activeFolder == null || it.folderId == state.activeFolder?.id }
@@ -233,6 +235,42 @@ internal fun BookmarkCollection(
                                 modifier = Modifier.size(52.dp).testTag("open_tag_filter"),
                             ) {
                                 Icon(AppSymbols.Label, stringResource(R.string.filter_tags))
+                            }
+                        }
+                    }
+                }
+                item(key = collectionSectionKey("quick_organize"), span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.compact)) {
+                        Text("长按网页，拖到文件夹或标签即可整理", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            state.folders.forEach { folder ->
+                                ExpressiveFilterChip(
+                                    selected = false,
+                                    onClick = { onOpenFolder(FolderRoute(folder.id)) },
+                                    label = { Text(folderPaths[folder.id].orEmpty(), maxLines = 1) },
+                                    leadingIcon = { Icon(AppSymbols.Folder, null) },
+                                    enabled = !state.selectionMode && state.reorder == null,
+                                    modifier = Modifier.libraryDropTarget(drag, "folder:${folder.id}") { bookmarkId ->
+                                        onMoveBookmarkToFolder(bookmarkId, folder.id)
+                                    }.testTag("quick_drop_folder_${folder.id}"),
+                                )
+                            }
+                            orderedTags.forEach { tag ->
+                                ExpressiveFilterChip(
+                                    selected = tag.id in state.tagFilter.ids,
+                                    onClick = { tagActions.toggleFilter(tag.id) },
+                                    label = { Text(tag.name, maxLines = 1) },
+                                    leadingIcon = { Icon(AppSymbols.Label, null) },
+                                    enabled = !state.selectionMode && state.reorder == null,
+                                    modifier = Modifier.libraryDropTarget(drag, "tag:${tag.id}") { bookmarkId ->
+                                        onAddTagToBookmark(bookmarkId, tag.id)
+                                    }.testTag("quick_drop_tag_${tag.id}"),
+                                )
                             }
                         }
                     }
