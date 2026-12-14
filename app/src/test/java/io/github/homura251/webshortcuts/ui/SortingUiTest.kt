@@ -119,6 +119,21 @@ class SortingUiTest {
         compose.runOnIdle { assertEquals("Inbox" to setOf(page.id), created) }
     }
 
+    @Test fun movePickerShowsPathsAndAllowsMovingAnEditedPageBackToRoot() {
+        val parent = BookmarkFolder("parent", "Work")
+        val child = BookmarkFolder("child", "Docs", parent.id)
+        var chosen by mutableStateOf<String?>(child.id)
+        compose.setContent {
+            WebShortcutsTheme(dynamicColor = false) {
+                EditorFolder(listOf(parent, child), chosen, enabled = true) { chosen = it }
+            }
+        }
+        compose.onNodeWithTag("editor_folder").performClick()
+        compose.onNodeWithTag("destination_child").assertIsNotEnabled()
+        compose.onNodeWithTag("destination_root").performClick()
+        compose.runOnIdle { assertNull(chosen) }
+    }
+
     @Test fun foldersOpenDirectlyAndTagsFindTheOriginalInAnotherFolder() {
         val folder = BookmarkFolder("inbox", "Inbox")
         val tag = BookmarkTag("tag", "Work")

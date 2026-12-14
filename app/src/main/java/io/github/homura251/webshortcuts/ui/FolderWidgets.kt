@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -96,6 +99,23 @@ private fun CancelFolder(dismiss: () -> Unit) {
     ExpressiveTextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
 }
 
+/** Use the same keyboard-aware sheet as the touch-first tag and sort controls. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FolderSheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    ExpressiveModalSheet(onDismissRequest = dismiss) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = height * 0.85f).navigationBarsPadding().imePadding()
+                .padding(start = AppSpacing.page, end = AppSpacing.page, bottom = AppSpacing.content),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.related),
+        ) {
+            SheetHeader(title, dismiss)
+            content()
+        }
+    }
+}
+
 @Composable
 internal fun FolderDialogs(
     prompt: FolderPrompt,
@@ -125,38 +145,27 @@ internal fun FolderDialogs(
                     dismiss()
                 }
             }
-            ExpressiveAlertDialog(
-                onDismissRequest = dismiss,
-                title = { Text(stringResource(if (editing == null) R.string.folder_new else R.string.folder_rename)) },
-                text = {
-                    ExpressiveTextField(name, { name = it.take(80) }, stringResource(R.string.folder_name),
-                        modifier = Modifier.testTag("folder_name"), isError = duplicate,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { save() }),
-                        supportingText = if (duplicate) stringResource(R.string.folder_name_taken) else null)
-                },
-                confirmButton = {
-                    ExpressiveButton(
-                        onClick = save, enabled = valid, modifier = Modifier.testTag("folder_save"),
-                    ) { Text(stringResource(if (ids.isEmpty()) R.string.save else R.string.folder_create_move)) }
-                },
-                dismissButton = { CancelFolder(dismiss) },
-            )
+            FolderSheet(stringResource(if (editing == null) R.string.folder_new else R.string.folder_rename), dismiss) {
+                ExpressiveTextField(name, { name = it.take(80) }, stringResource(R.string.folder_name),
+                    modifier = Modifier.testTag("folder_name"), isError = duplicate,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { save() }),
+                    supportingText = if (duplicate) stringResource(R.string.folder_name_taken) else null)
+                ExpressiveButton(
+                    onClick = save, enabled = valid, modifier = Modifier.fillMaxWidth().testTag("folder_save"),
+                ) { Text(stringResource(if (ids.isEmpty()) R.string.save else R.string.folder_create_move)) }
+            }
         }
-        is FolderPrompt.Options -> ExpressiveAlertDialog(
-            onDismissRequest = dismiss, title = { Text(prompt.folder.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            confirmButton = { CancelFolder(dismiss) },
-            text = {
-                ConnectedGroup {
-                    ConnectedActionItem(0, 3, stringResource(R.string.folder_rename),
-                        { show(FolderPrompt.Rename(prompt.folder)) }, Modifier.testTag("folder_rename"))
-                    ConnectedActionItem(1, 3, stringResource(R.string.folder_move),
-                        { show(FolderPrompt.MoveFolder(prompt.folder)) }, Modifier.testTag("folder_move"))
-                    ConnectedActionItem(2, 3, stringResource(R.string.folder_remove),
-                        { show(FolderPrompt.Dissolve(prompt.folder)) }, Modifier.testTag("folder_remove"))
-                }
-            },
-        )
+        is FolderPrompt.Options -> FolderSheet(prompt.folder.name, dismiss) {
+            ConnectedGroup {
+                ConnectedActionItem(0, 3, stringResource(R.string.folder_rename),
+                    { show(FolderPrompt.Rename(prompt.folder)) }, Modifier.testTag("folder_rename"))
+                ConnectedActionItem(1, 3, stringResource(R.string.folder_move),
+                    { show(FolderPrompt.MoveFolder(prompt.folder)) }, Modifier.testTag("folder_move"))
+                ConnectedActionItem(2, 3, stringResource(R.string.folder_remove),
+                    { show(FolderPrompt.Dissolve(prompt.folder)) }, Modifier.testTag("folder_remove"))
+            }
+        }
         is FolderPrompt.Dissolve -> ExpressiveAlertDialog(
             onDismissRequest = dismiss, title = { Text(stringResource(R.string.folder_remove)) },
             text = { Text(stringResource(R.string.folder_remove_explanation, prompt.folder.name)) },
@@ -198,31 +207,22 @@ private fun FolderPicker(
         listOf(null to root) + entries.sortedBy { it.second }
     }
     val visible = choices.filter { it.second.contains(query.trim(), ignoreCase = true) }
-    ExpressiveAlertDialog(
-        onDismissRequest = dismiss, title = { Text(stringResource(R.string.folder_move)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.compact)) {
-                if (choices.size > 6) ExpressiveTextField(query, { query = it }, stringResource(R.string.folder_search))
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = AppSpacing.editorMaxWidth * 0.6f)
-                        .testTag("folder_destinations"),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.micro),
-                ) {
-                    itemsIndexed(visible) { index, (id, name) ->
-                        val selected = current.size == 1 && id in current
-                        ConnectedChoiceItem(index, visible.size, name, selected, { choose(id) },
-                            modifier = Modifier.testTag("destination_${id ?: "root"}"), enabled = !selected)
-                    }
-                }
+    FolderSheet(stringResource(R.string.folder_move), dismiss) {
+        if (choices.size > 6) ExpressiveTextField(query, { query = it }, stringResource(R.string.folder_search))
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("folder_destinations"),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.micro),
+        ) {
+            itemsIndexed(visible) { index, (id, name) ->
+                val selected = current.size == 1 && id in current
+                ConnectedChoiceItem(index, visible.size, name, selected, { choose(id) },
+                    modifier = Modifier.testTag("destination_${id ?: "root"}"), enabled = !selected)
             }
-        },
-        confirmButton = {
-            if (newFolder != null) ExpressiveTonalButton(newFolder, modifier = Modifier.testTag("destination_new")) {
-                Text(stringResource(R.string.folder_create_move))
-            } else CancelFolder(dismiss)
-        },
-        dismissButton = if (newFolder == null) null else ({ CancelFolder(dismiss) }),
-    )
+        }
+        if (newFolder != null) ExpressiveTonalButton(
+            newFolder, modifier = Modifier.fillMaxWidth().testTag("destination_new"),
+        ) { Text(stringResource(R.string.folder_create_move)) }
+    }
 }
 
 @Composable
