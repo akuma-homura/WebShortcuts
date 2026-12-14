@@ -215,6 +215,7 @@ class HomeDragSortUiTest {
     }
 
     private fun revealCard(id: String): Offset {
+        compose.waitForIdle()
         // Scroll only enough to expose the destination; aligning it at the top could hide the
         // source card. Use the full layout size because boundsInRoot clips a partially visible card.
         val collection = compose.onNodeWithTag("bookmark_collection")
