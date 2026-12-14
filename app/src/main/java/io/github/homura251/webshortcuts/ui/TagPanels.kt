@@ -438,6 +438,8 @@ internal fun BookmarkTagRow(
     enabled: Boolean = true,
     onMoreClick: (() -> Unit)? = null,
     onCardSurface: Boolean = false,
+    dragState: BookmarkDragState? = null,
+    onDropTag: (String) -> Unit = {},
 ) {
     var showAll by rememberSaveable { mutableStateOf(false) }
     val measurer = rememberTextMeasurer()
@@ -470,7 +472,7 @@ internal fun BookmarkTagRow(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             tags.take(widths.size).forEachIndexed { index, tag ->
-                Box(Modifier.width(widths[index])) {
+                Box(Modifier.width(widths[index]).libraryDropTarget(dragState, "tag:${tag.id}") { onDropTag(tag.id) }) {
                     CompactTagChoice(
                         name = tag.name,
                         selected = tag.id in selected,
