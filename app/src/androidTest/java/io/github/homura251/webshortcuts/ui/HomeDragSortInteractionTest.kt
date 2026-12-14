@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.IconSourceMode
@@ -45,6 +46,36 @@ class HomeDragSortInteractionTest {
             selectedIconSource = IconSourceMode.GENERATED,
             createdAt = index.toLong() + 1, updatedAt = index.toLong() + 1,
         )
+    }
+
+    @Test fun droppingACardOnAFolderChangesOnlyItsFolder() {
+        val fixture = show(
+            count = 1,
+            folders = listOf(BookmarkFolder(id = "folder-1", name = "Folder")),
+            tags = listOf(BookmarkTag(id = "tag-1", name = "Tag")),
+        )
+        val target = compose.onNodeWithTag("quick_drop_folder_folder-1").fetchSemanticsNode().boundsInRoot.center
+        hold("site-0")
+        moveTo(target)
+        release()
+        val saved = fixture.home.bookmarks.single()
+        assertEquals("folder-1", saved.folderId)
+        assertEquals(emptySet<String>(), saved.tagIds)
+        assertEquals(0, fixture.commits)
+        assertNull(fixture.home.reorder)
+    }
+
+    @Test fun droppingACardOnATagAddsOnlyThatTag() {
+        val fixture = show(count = 1, tags = listOf(BookmarkTag(id = "tag-1", name = "Tag")))
+        val target = compose.onNodeWithTag("quick_drop_tag_tag-1").fetchSemanticsNode().boundsInRoot.center
+        hold("site-0")
+        moveTo(target)
+        release()
+        val saved = fixture.home.bookmarks.single()
+        assertNull(saved.folderId)
+        assertEquals(setOf("tag-1"), saved.tagIds)
+        assertEquals(0, fixture.commits)
+        assertNull(fixture.home.reorder)
     }
 
     @Test fun tappingACardOpensItWithoutStartingAnOrderDraft() {
@@ -160,8 +191,9 @@ class HomeDragSortInteractionTest {
         items: List<BookmarkItem> = records.take(count),
         tags: List<BookmarkTag> = emptyList(),
         filter: TagFilter = TagFilter(),
+        folders: List<BookmarkFolder> = emptyList(),
     ): Fixture {
-        val fixture = Fixture(HomeUiState(loading = false, bookmarks = items, tags = tags, tagFilter = filter, sorting = sorting))
+        val fixture = Fixture(HomeUiState(loading = false, bookmarks = items, tags = tags, folders = folders, tagFilter = filter, sorting = sorting))
         compose.setContent {
             WebShortcutsTheme(dynamicColor = false) {
                 Box(Modifier.requiredSize(360.dp, 640.dp)) {
@@ -172,6 +204,16 @@ class HomeDragSortInteractionTest {
                         onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                         onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
                         appearance = AppearancePreferences(layoutMode = layout), sortActions = fixture.actions,
+                        onMoveBookmarkToFolder = { id, folderId ->
+                            fixture.home = fixture.home.copy(bookmarks = fixture.home.bookmarks.map {
+                                if (it.id == id) it.copy(folderId = folderId) else it
+                            })
+                        },
+                        onAddTagToBookmark = { id, tagId ->
+                            fixture.home = fixture.home.copy(bookmarks = fixture.home.bookmarks.map {
+                                if (it.id == id) it.copy(tagIds = it.tagIds + tagId) else it
+                            })
+                        },
                     )
                 }
             }

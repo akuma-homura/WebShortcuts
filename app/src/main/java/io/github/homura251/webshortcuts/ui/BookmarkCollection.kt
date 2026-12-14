@@ -187,7 +187,7 @@ internal fun BookmarkCollection(
                         childCount = childCounts[child.id] ?: 0,
                         index = index, size = children.size, enabled = state.canNavigate,
                         onOpen = { onOpenFolder(FolderRoute(child.id)) },
-                        modifier = Modifier.testTag("folder_open_${child.id}").libraryDropTarget(drag, "folder:${child.id}") { bookmarkId -> onMoveBookmarkToFolder(bookmarkId, child.id) },
+                        modifier = Modifier.testTag("folder_open_${child.id}").libraryDropTarget(drag, "bookmark-folder-row:${child.id}") { bookmarkId -> onMoveBookmarkToFolder(bookmarkId, child.id) },
                     )
                 }
             }
@@ -255,7 +255,7 @@ internal fun BookmarkCollection(
                                     label = { Text(folderPaths[folder.id].orEmpty(), maxLines = 1) },
                                     leadingIcon = { Icon(AppSymbols.Folder, null) },
                                     enabled = !state.selectionMode && state.reorder == null,
-                                    modifier = Modifier.libraryDropTarget(drag, "folder:${folder.id}") { bookmarkId ->
+                                    modifier = Modifier.libraryDropTarget(drag, "quick-folder:${folder.id}", priority = 10) { bookmarkId ->
                                         onMoveBookmarkToFolder(bookmarkId, folder.id)
                                     }.testTag("quick_drop_folder_${folder.id}"),
                                 )
@@ -267,7 +267,7 @@ internal fun BookmarkCollection(
                                     label = { Text(tag.name, maxLines = 1) },
                                     leadingIcon = { Icon(AppSymbols.Label, null) },
                                     enabled = !state.selectionMode && state.reorder == null,
-                                    modifier = Modifier.libraryDropTarget(drag, "tag:${tag.id}") { bookmarkId ->
+                                    modifier = Modifier.libraryDropTarget(drag, "quick-tag:${tag.id}", priority = 10) { bookmarkId ->
                                         onAddTagToBookmark(bookmarkId, tag.id)
                                     }.testTag("quick_drop_tag_${tag.id}"),
                                 )
