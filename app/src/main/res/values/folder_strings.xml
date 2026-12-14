@@ -1,0 +1,24 @@
+<resources>
+    <string name="folder_new">新建文件夹</string>
+    <string name="folder_rename">重命名</string>
+    <string name="folder_name">文件夹名称</string>
+    <string name="folder_name_taken">同一级已有同名文件夹</string>
+    <string name="folder_manage">管理文件夹 %1$s</string>
+    <string name="folder_remove">解散文件夹</string>
+    <string name="folder_remove_explanation">「%1$s」中的网页和子文件夹会移到上一级。不会删除网页，也不会移除标签。</string>
+    <string name="folder_move">移动到…</string>
+    <string name="folder_location">所在文件夹</string>
+    <string name="folder_root">根目录</string>
+    <string name="folder_parent">上一级 · %1$s</string>
+    <string name="folder_all">全部文件夹</string>
+    <string name="folder_search">查找文件夹</string>
+    <string name="folder_empty">文件夹是空的</string>
+    <string name="folder_empty_hint">可以在这里添加网页，也可以从上一级长按拖进来。</string>
+    <string name="folder_direct_count">%1$d 项</string>
+    <string name="folder_drag_move">移到「%1$s」</string>
+    <string name="folder_drag_sort">移至「%1$s」的位置</string>
+    <string name="folder_drag_manual">移至「%1$s」并切换为手动排序</string>
+    <string name="folder_drag_hint">拖到文件夹移动，拖到网页排序</string>
+    <string name="folder_drag_nest">拖到另一个文件夹移动</string>
+    <string name="folder_drag_hold">松手多选，拖动整理</string>
+</resources>

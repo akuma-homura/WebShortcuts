@@ -59,6 +59,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.onLongClick as accessibilityHold
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -173,6 +175,10 @@ internal fun BookmarkCard(
     onSelect: () -> Unit = {},
     interactionBlocked: Boolean = false,
     browserName: String? = null,
+    folderPath: String? = null,
+    onMove: (() -> Unit)? = null,
+    gridHandlesHold: Boolean = false,
+    dropTarget: Boolean = false,
 ) {
     val bitmap by rememberBookmarkIcon(bookmark, iconResolver)
     val accent by rememberIconAccent(bitmap)
@@ -185,7 +191,7 @@ internal fun BookmarkCard(
         if (selectionMode) {
             Checkbox(selected, onCheckedChange = { if (!interactionBlocked) onSelect() }, enabled = !interactionBlocked)
         } else {
-            BookmarkActions(bookmark, refreshing, onOpen, onPin, onEdit, onRefresh, onUpdateShortcut, onDelete, onEditTags, !interactionBlocked)
+            BookmarkActions(bookmark, refreshing, onOpen, onPin, onEdit, onRefresh, onUpdateShortcut, onDelete, onEditTags, !interactionBlocked, onMove)
         }
     }
 
@@ -210,6 +216,10 @@ internal fun BookmarkCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (folderPath != null) {
+                Text(folderPath, style = MaterialTheme.typography.labelSmall, color = colors.primary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("location_${bookmark.id}"))
             }
             if (hasContextualStatus) {
                 FlowRow(
@@ -248,15 +258,19 @@ internal fun BookmarkCard(
         }
     }
 
+    val holdLabel = stringResource(R.string.select_bookmark)
+    val action = if (gridHandlesHold && !interactionBlocked) Modifier.semantics {
+        accessibilityHold(holdLabel) { onLongClick(); true }
+    } else Modifier
     InteractiveTonalCard(
         onClick = { if (selectionMode) onSelect() else onOpen() },
-        modifier = Modifier.fillMaxWidth().testTag("bookmark_card_${bookmark.id}"),
-        selected = selected,
+        modifier = Modifier.fillMaxWidth().testTag("bookmark_card_${bookmark.id}").then(action),
+        selected = selected || dropTarget,
         enabled = !interactionBlocked,
         compact = compact,
         accentTint = accent,
-        onLongClick = onLongClick,
-        onLongClickLabel = stringResource(R.string.select_bookmark),
+        onLongClick = if (gridHandlesHold) null else onLongClick,
+        onLongClickLabel = if (gridHandlesHold) null else holdLabel,
     ) {
         if (compact) {
             Column(
@@ -302,6 +316,7 @@ private fun BookmarkActions(
     onDelete: () -> Unit,
     onEditTags: () -> Unit,
     enabled: Boolean,
+    onMove: (() -> Unit)?,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -318,6 +333,12 @@ private fun BookmarkActions(
             BookmarkMenuItem(R.string.pin_shortcut, Icons.Default.PushPin) { expanded = false; onPin() }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             BookmarkMenuItem(R.string.edit_bookmark, Icons.Default.Edit) { expanded = false; onEdit() }
+            if (onMove != null) DropdownMenuItem(
+                text = { Text(stringResource(R.string.folder_move)) },
+                leadingIcon = { Icon(painterResource(R.drawable.symbol_folder), null) },
+                onClick = { expanded = false; onMove() },
+                modifier = Modifier.testTag("move_${bookmark.id}"),
+            )
             BookmarkMenuItem(R.string.bookmark_tags, Icons.AutoMirrored.Filled.Label) { expanded = false; onEditTags() }
             if (!bookmark.isLocal && bookmark.selectedIconSource == IconSourceMode.AUTO) {
                 BookmarkMenuItem(R.string.refresh_icon, Icons.Default.Refresh, enabled = !refreshing) { expanded = false; onRefresh() }

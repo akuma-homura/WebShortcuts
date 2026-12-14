@@ -11,6 +11,7 @@ import io.github.homura251.webshortcuts.data.nextImageVersion
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.shortcuts.BrowserCatalog
 import io.github.homura251.webshortcuts.ui.SourceFilter
+import io.github.homura251.webshortcuts.ui.inScope
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.UrlNormalizer
 import io.github.homura251.webshortcuts.data.LibraryTags
@@ -92,10 +93,13 @@ class MainViewModel(application: Application, private val savedState: SavedState
             repository.library.collect { library ->
                 mutableState.update { home ->
                     val known = library.tags.map { it.id }.toSet()
-                    home.copy(bookmarks = library.bookmarks, tags = library.tags,
+                    val folders = library.folders.mapTo(mutableSetOf()) { it.id }
+                    home.copy(bookmarks = library.bookmarks, tags = library.tags, folders = library.folders,
+                        folderId = home.folderId?.takeIf(folders::contains),
                         tagFilter = if (libraryUiRestored) home.tagFilter.prune(library.tags) else home.tagFilter,
                         selectedIds = home.selectedIds.intersect(library.bookmarks.map { it.id }.toSet()),
-                        editor = home.editor?.let { it.copy(tagIds = it.tagIds.intersect(known)) },
+                        editor = home.editor?.let { it.copy(tagIds = it.tagIds.intersect(known),
+                            folderId = it.folderId?.takeIf(folders::contains)) },
                         tagEditor = home.tagEditor?.let { sheet -> sheet.copy(selectedIds = sheet.selectedIds.intersect(known)) })
                 }
                 if (libraryUiRestored) persistLibraryUi()
@@ -185,7 +189,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
                         beginEditor(null, EditorUiState(id = UUID.randomUUID().toString(), isNew = true,
                             title = inferredTitle, mode = IconSourceMode.GENERATED, dirty = true,
                             sourceType = imported.sourceType, localFileName = imported.fileName,
-                            localDisplayName = imported.displayName, tagIds = home.tagFilter.ids))
+                            localDisplayName = imported.displayName, tagIds = home.tagFilter.ids, folderId = home.folderId))
                     } else {
                         changeEditor { it.copy(sourceType = imported.sourceType, localFileName = imported.fileName,
                             localDisplayName = imported.displayName, importingFile = false, dirty = true, error = null) }
@@ -212,6 +216,79 @@ class MainViewModel(application: Application, private val savedState: SavedState
 
     fun toggleTagFilter(id: String) = setTagFilter(mutableState.value.tagFilter.toggle(id))
 
+    fun openFolder(id: String?) {
+        val home = mutableState.value
+        if (home.selectionMode || home.tagSaving || home.editor != null || transferBlocked()) return
+        if (id != null && home.folders.none { it.id == id }) return
+        mutableState.update { it.copy(folderId = id, query = "", tagFilter = TagFilter(), sourceFilter = SourceFilter.ALL) }
+        savedState["home.sourceFilter"] = SourceFilter.ALL.name
+        persistLibraryUi()
+    }
+
+    fun setEditorFolder(id: String?) {
+        val home = mutableState.value
+        if (home.editor?.saving != false || transferBlocked() || id != null && home.folders.none { it.id == id }) return
+        changeEditor { if (it.folderId == id) it else it.copy(folderId = id, dirty = true) }
+    }
+
+    fun createFolder(name: String, parent: String?) = organize("已新建文件夹") { repository.createFolder(name, parent) }
+    fun renameFolder(id: String, name: String) = organize("已重命名") { repository.renameFolder(id, name) }
+    fun moveFolder(id: String, parent: String?) = organize("已移动文件夹") { repository.moveFolder(id, parent) }
+    fun removeFolder(id: String) = organize("已移除文件夹，内容保留在上一级") { repository.removeFolder(id) }
+
+    fun moveBookmarks(ids: Set<String>, destination: String?) {
+        val home = mutableState.value
+        val name = home.folders.find { it.id == destination }?.name ?: "根目录"
+        organize("已将 ${ids.size} 项移到「$name」", clearSelection = home.selectionMode) {
+            repository.moveBookmarks(ids, destination)
+        }
+    }
+
+    /** The source and destination are IDs, not pixel offsets or persistent grid indices. */
+    fun reorderDirect(id: String, target: String, visibleIds: List<String>) {
+        val home = mutableState.value
+        val from = visibleIds.indexOf(id)
+        val to = visibleIds.indexOf(target)
+        if (from < 0 || to < 0 || from == to || home.selectionMode) return
+        val base = home.bookmarks.map { it.id }
+        val ordered = visibleIds.toMutableList().apply { add(to, removeAt(from)) }
+        val manual = home.sorting.bookmarks == BookmarkSortField.MANUAL
+        organize(if (manual) "手动顺序已保存" else "已切换为手动排序") {
+            val current = repository.librarySnapshot()
+            val scope = LibraryTags.filter(current.bookmarks, current.tags, home.query, home.tagFilter)
+                .filter { it.inScope(home.folderId, home.query, home.tagFilter, home.sourceFilter) }
+            if (scope.map { it.id }.toSet() != visibleIds.toSet()) throw OrderConflictException()
+            repository.reorderBookmarks(base, ordered)
+            if (!manual) container.sortPreferences.update(home.sorting.copy(bookmarks = BookmarkSortField.MANUAL))
+        }
+    }
+
+    private fun organize(message: String, clearSelection: Boolean = false, block: suspend () -> Unit) {
+        val home = mutableState.value
+        val epoch = container.transferGate.epoch
+        if (home.loading || home.error != null || home.tagSaving || home.editor != null || home.tagEditor != null ||
+            home.importingLocal || transferBlocked()) return
+        mutableState.update { it.copy(tagSaving = true) }
+        viewModelScope.launch {
+            var saved = false
+            try {
+                container.mutationMutex.withLock {
+                    container.transferGate.requireWritable(epoch)
+                    block()
+                }
+                saved = true
+                notify(message)
+            } catch (error: Exception) {
+                rethrowCancellation(error)
+                notify(if (error is IllegalArgumentException || error is IllegalStateException)
+                    error.message ?: "整理失败，请重试" else "保存失败，请检查剩余空间")
+            } finally {
+                mutableState.update { it.copy(tagSaving = false) }
+                if (saved && clearSelection) cancelSelection()
+            }
+        }
+    }
+
     fun setSorting(value: LibrarySortPreferences) {
         if (mutableState.value.selectionMode || transferBlocked()) return
         container.sortPreferences.update(value)
@@ -227,7 +304,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
         val base = if (target == OrderTarget.BOOKMARKS) library.bookmarks.map { it.id } else library.tags.map { it.id }
         val draft = ReorderUiState(target, base, emptyList(), if (target == OrderTarget.BOOKMARKS) home.query else query,
             if (target == OrderTarget.BOOKMARKS) home.tagFilter else TagFilter(), container.transferGate.epoch,
-            sourceFilter = home.sourceFilter)
+            sourceFilter = home.sourceFilter, folderId = home.folderId)
         val ids = reorderScope(draft, library)
         if (ids.size < 2) { notify("至少需要两项才能整理顺序"); return }
         publishReorder(draft.copy(orderedIds = ids))
@@ -270,7 +347,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
 
     private fun reorderScope(draft: ReorderUiState, library: LibrarySnapshot): List<String> =
         if (draft.target == OrderTarget.BOOKMARKS) LibraryTags.filter(library.bookmarks, library.tags, draft.query, draft.filter)
-            .filter { matchesSource(it, draft.sourceFilter) }.map { it.id }
+            .filter { it.inScope(draft.folderId, draft.query, draft.filter, draft.sourceFilter) }.map { it.id }
         else library.tags.filter { it.name.contains(draft.query.trim(), true) }.map { it.id }
 
     private fun reorderMatches(draft: ReorderUiState, library: LibrarySnapshot): Boolean {
@@ -289,6 +366,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
             savedState["order.tags"] = ArrayList(draft.filter.ids)
             savedState["order.untagged"] = draft.filter.untagged
             savedState["order.source"] = draft.sourceFilter.name
+            savedState["order.folder"] = draft.folderId
         }
         mutableState.update { it.copy(reorder = draft) }
     }
@@ -299,6 +377,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
             savedState.get<ArrayList<String>>("order.base").orEmpty(), savedState.get<ArrayList<String>>("order.ids").orEmpty(),
             savedState["order.query"] ?: "", TagFilter(savedState.get<ArrayList<String>>("order.tags").orEmpty().toSet(),
                 savedState["order.untagged"] ?: false), container.transferGate.epoch,
+            folderId = savedState["order.folder"],
             sourceFilter = SourceFilter.valueOf(savedState.get<String>("order.source") ?: "ALL")) }.getOrNull()
         val home = mutableState.value
         if (draft != null && draft.orderedIds.size >= 2 && !home.selectionMode && home.editor == null && home.tagEditor == null &&
@@ -320,7 +399,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
         val home = mutableState.value
         if (!home.selectionMode || home.tagSaving) return
         val ids = LibraryTags.filter(home.bookmarks, home.tags, home.query, home.tagFilter)
-            .filter { matchesSource(it, home.sourceFilter) }.map { it.id }.toSet()
+            .filter { it.inScope(home.folderId, home.query, home.tagFilter, home.sourceFilter) }.map { it.id }.toSet()
         savedState["home.selected"] = ArrayList(ids)
         mutableState.update { it.copy(selectedIds = ids) }
     }
@@ -473,6 +552,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
     private fun persistLibraryUi() {
         val home = mutableState.value
         savedState["home.query"] = home.query
+        savedState["home.folder"] = home.folderId
         savedState["home.tagIds"] = ArrayList(home.tagFilter.ids)
         savedState["home.untagged"] = home.tagFilter.untagged
         savedState["home.selecting"] = home.selectionMode
@@ -484,7 +564,9 @@ class MainViewModel(application: Application, private val savedState: SavedState
         val filter = TagFilter(savedState.get<ArrayList<String>>("home.tagIds").orEmpty().toSet(),
             savedState["home.untagged"] ?: false).prune(library.tags)
         val selected = savedState.get<ArrayList<String>>("home.selected").orEmpty().intersect(library.bookmarks.map { it.id }.toSet())
+        val folder = savedState.get<String>("home.folder")?.takeIf { id -> library.folders.any { it.id == id } }
         mutableState.update { it.copy(bookmarks = library.bookmarks, tags = library.tags,
+            folders = library.folders, folderId = folder,
             query = savedState["home.query"] ?: "", tagFilter = filter,
             sourceFilter = runCatching { SourceFilter.valueOf(savedState.get<String>("home.sourceFilter") ?: "ALL") }.getOrDefault(SourceFilter.ALL),
             selectionMode = savedState["home.selecting"] ?: false, selectedIds = selected,
@@ -533,7 +615,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
             notify("请先保存或关闭正在编辑的收藏")
             return
         }
-        beginEditor(null, EditorUiState(id = UUID.randomUUID().toString(), isNew = true, title = title, url = url, dirty = url.isNotBlank(), tagIds = mutableState.value.tagFilter.ids))
+        beginEditor(null, EditorUiState(id = UUID.randomUUID().toString(), isNew = true, title = title, url = url, dirty = url.isNotBlank(),
+            tagIds = mutableState.value.tagFilter.ids, folderId = mutableState.value.folderId))
         if (url.isNotBlank()) onUrlFocusLost()
     }
 
@@ -543,7 +626,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
             id = item.id, isNew = false, title = item.title, url = item.url,
             mode = item.selectedIconSource, sourceLabel = item.iconDescription,
             hasCustomImage = item.customImagePath != null, cropRect = item.customCrop,
-            tagIds = item.tagIds, initialTagIds = item.tagIds,
+            tagIds = item.tagIds, initialTagIds = item.tagIds, folderId = item.folderId,
             browserPackage = item.browserPackage, sourceType = item.sourceType,
             localFileName = item.localFileName, localDisplayName = item.localDisplayName,
         ))
@@ -833,7 +916,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
                         lastFetchedAt = if (pendingAuto != null) autoImageFetchedAt ?: now else previous?.lastFetchedAt.takeIf { sameUrl },
                         iconDescription = pendingAuto?.description ?: previous?.iconDescription.takeIf { sameUrl },
                         createdAt = previous?.createdAt ?: now, updatedAt = now,
-                        tagIds = previous?.tagIds.orEmpty(),
+                        tagIds = previous?.tagIds.orEmpty(), folderId = editor.folderId,
                         browserPackage = if (editor.isLocal) null else editor.browserPackage,
                         sourceType = editor.sourceType, localFileName = editor.localFileName,
                         localDisplayName = editor.localDisplayName,
@@ -1092,6 +1175,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
         savedState["draft.url"] = editor.url
         savedState["draft.mode"] = editor.mode.name
         savedState["draft.browser"] = editor.browserPackage
+        savedState["draft.folder"] = editor.folderId
         savedState["draft.sourceType"] = editor.sourceType.name
         savedState["draft.localFile"] = editor.localFileName
         savedState["draft.localName"] = editor.localDisplayName
@@ -1126,6 +1210,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
         beginEditor(previous, EditorUiState(id = id, isNew = isNew, title = title, url = url, mode = mode, dirty = dirty,
             hasCustomImage = previous?.customImagePath != null, cropRect = crop,
             sourceType = sourceType,
+            folderId = if (savedState.contains("draft.folder")) savedState.get<String>("draft.folder")
+                ?.takeIf { id -> repository.library.value.folders.any { it.id == id } } else previous?.folderId,
             browserPackage = if (savedState.contains("draft.browser")) savedState["draft.browser"] else previous?.browserPackage,
             localFileName = savedState.get<String>("draft.localFile") ?: previous?.localFileName,
             localDisplayName = savedState.get<String>("draft.localName") ?: previous?.localDisplayName,
@@ -1184,11 +1270,6 @@ class MainViewModel(application: Application, private val savedState: SavedState
         return true
     }
     private fun rethrowCancellation(error: Exception) { if (error is CancellationException) throw error }
-    private fun matchesSource(item: BookmarkItem, filter: SourceFilter): Boolean = when (filter) {
-        SourceFilter.ALL -> true
-        SourceFilter.WEB -> !item.isLocal
-        SourceFilter.LOCAL -> item.isLocal
-    }
     private enum class RefreshResult(val message: String) {
         UPDATED("已更新图标，保存在此设备"),
         SYNC_REQUESTED("已更新图标并请求桌面同步，显示时间由启动器决定"),
@@ -1197,8 +1278,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
         SKIPPED("收藏已修改或正在刷新，本次未覆盖"),
     }
     private companion object {
-        val REORDER_KEYS = listOf("order.target", "order.base", "order.ids", "order.query", "order.tags", "order.untagged", "order.source")
-        val DRAFT_KEYS = listOf("draft.id", "draft.new", "draft.title", "draft.url", "draft.mode", "draft.dirty", "draft.custom", "draft.original", "draft.crop", "draft.tags", "draft.initialTags", "draft.newTags", "draft.browser", "draft.sourceType", "draft.localFile", "draft.localName")
+        val REORDER_KEYS = listOf("order.target", "order.base", "order.ids", "order.query", "order.tags", "order.untagged", "order.source", "order.folder")
+        val DRAFT_KEYS = listOf("draft.id", "draft.new", "draft.title", "draft.url", "draft.mode", "draft.dirty", "draft.custom", "draft.original", "draft.crop", "draft.tags", "draft.initialTags", "draft.newTags", "draft.browser", "draft.sourceType", "draft.localFile", "draft.localName", "draft.folder")
         val TAG_SHEET_KEYS = listOf("tags.targets", "tags.mode", "tags.initial", "tags.selected", "tags.names", "tags.input", "tags.editor")
     }
 }

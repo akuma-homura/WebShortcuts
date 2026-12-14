@@ -47,6 +47,32 @@ class TagViewModelTest {
     }
     @After fun teardown() { stores.forEach(ViewModelStore::clear); Dispatchers.resetMain() }
 
+    @Test fun draftAndStoredFolderFollowOneIdentityAcrossEditAndRecreation() = runBlocking {
+        val folder = BookmarkFolder("f", "One")
+        repo.replaceAll(LibrarySnapshot(listOf(item), listOf(work), listOf(folder)))
+        val handle = SavedStateHandle()
+        val vm = viewModel(handle)
+        vm.openFolder(folder.id)
+        vm.setTagFilter(TagFilter(setOf(work.id)))
+        vm.add()
+        val draft = vm.state.value.editor!!
+        assertEquals(folder.id, draft.folderId)
+        assertEquals(setOf(work.id), draft.tagIds)
+        vm.dismissEditor()
+        vm.edit(item)
+        assertNull(vm.state.value.editor!!.folderId)
+        vm.setEditorFolder(folder.id)
+        assertNull(repo.find(item.id)!!.folderId)
+        val restored = viewModel(handle)
+        assertEquals(folder.id, restored.state.value.folderId)
+        assertEquals(folder.id, restored.state.value.editor!!.folderId)
+        restored.save()
+        await { restored.state.value.editor == null }
+        assertEquals(folder.id, repo.find(item.id)!!.folderId)
+        assertEquals(item.tagIds, repo.find(item.id)!!.tagIds)
+        assertEquals(1, repo.library.value.bookmarks.size)
+    }
+
     @Test fun newBookmarkInheritsSelectedTagsAndCancelledDraftsLeaveNoCatalogEntries() = runBlocking {
         seed()
         val vm = viewModel()

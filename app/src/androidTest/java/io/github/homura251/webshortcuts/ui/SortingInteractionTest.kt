@@ -40,6 +40,67 @@ class SortingInteractionTest {
     private val items = (0..29).map { BookmarkItem(id = "site-$it", title = "Site $it", url = "https://site$it.test/",
         selectedIconSource = IconSourceMode.GENERATED, createdAt = it.toLong() + 1) }
 
+    @Test fun holdWithoutTravelSelectsAndDragToFolderDoesNotOpenOrSelect() {
+        val page = items.first()
+        val folder = BookmarkFolder("inbox", "Inbox")
+        val home = HomeUiState(bookmarks = listOf(page), folders = listOf(folder), loading = false)
+        var opens = 0
+        var selections = 0
+        var moved: Pair<Set<String>, String?>? = null
+        compose.setContent {
+            WebShortcutsTheme(dynamicColor = false) {
+                BookmarkCollection(home, resolver, LayoutMode.LIST,
+                    {}, {}, {}, { opens++ }, {}, {}, {}, {}, {}, {},
+                    tagActions = TagActions(select = { selections++ }),
+                    folderActions = FolderActions(move = { ids, destination -> moved = ids to destination }))
+            }
+        }
+        compose.onNodeWithTag("bookmark_card_site-0").performTouchInput { longClick() }
+        compose.runOnIdle { assertEquals(1, selections); assertNull(moved); assertEquals(0, opens) }
+        dragCard("bookmark_card_site-0", "folder_inbox")
+        compose.runOnIdle {
+            assertEquals(setOf(page.id) to folder.id, moved)
+            assertEquals(1, selections)
+            assertEquals(0, opens)
+        }
+    }
+
+    @Test fun gridDropSwitchesFromSortingToMovingUpWithoutOpeningThePage() {
+        val folder = BookmarkFolder("inbox", "Inbox")
+        val inside = items.take(2).map { it.copy(folderId = folder.id) }
+        val home = HomeUiState(bookmarks = inside, folders = listOf(folder), folderId = folder.id, loading = false)
+        var opens = 0
+        var sorted: List<String>? = null
+        var movedUp = false
+        compose.setContent {
+            WebShortcutsTheme(dynamicColor = false) {
+                BookmarkCollection(home, resolver, LayoutMode.GRID,
+                    {}, {}, {}, { opens++ }, {}, {}, {}, {}, {}, {},
+                    folderActions = FolderActions(
+                        reorder = { from, to, ids -> sorted = listOf(from, to) + ids },
+                        move = { ids, dest -> movedUp = ids == setOf("site-1") && dest == null },
+                    ))
+            }
+        }
+        dragCard("bookmark_card_site-1", "bookmark_card_site-0")
+        compose.runOnIdle { assertEquals(listOf("site-1", "site-0", "site-1", "site-0"), sorted) }
+        dragCard("bookmark_card_site-1", "folder_up")
+        compose.runOnIdle { assertTrue(movedUp); assertEquals(0, opens) }
+    }
+
+    private fun dragCard(from: String, to: String) {
+        val source = compose.onNodeWithTag(from).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val target = compose.onNodeWithTag(to).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val grid = compose.onNodeWithTag("bookmark_collection")
+        val origin = grid.fetchSemanticsNode().boundsInRoot.topLeft
+        grid.performTouchInput {
+            down(source.center - origin)
+            advanceEventTime(800L)
+            moveTo(target.center - origin)
+            up()
+        }
+    }
+
     @Test fun homeSortingSheetEntersManualOrganizerAndCancelReturnsToTheCollection() {
         var home by mutableStateOf(HomeUiState(loading = false, bookmarks = items.take(3)))
         compose.setContent {

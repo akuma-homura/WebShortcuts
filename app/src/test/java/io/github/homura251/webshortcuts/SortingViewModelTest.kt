@@ -59,6 +59,33 @@ class SortingViewModelTest {
         assertNull(vm.state.value.reorder)
     }
 
+    @Test fun folderScopeUsesTheSameIdsInGlobalTagsSelectionAndBothSortModes() = runBlocking {
+        val folder = BookmarkFolder("folder", "Work")
+        val inside = items.mapIndexed { index, it -> if (index % 2 == 0) it.copy(folderId = folder.id) else it }
+        repo.replaceAll(LibrarySnapshot(inside, tags, listOf(folder)))
+        val vm = vm()
+        vm.openFolder(folder.id)
+        vm.select(inside.first())
+        vm.selectAll()
+        assertEquals(setOf("site-0", "site-2", "site-4"), vm.state.value.selectedIds)
+        vm.cancelSelection()
+        vm.reorderDirect("site-4", "site-0", listOf("site-0", "site-2", "site-4"))
+        await { !vm.state.value.tagSaving && vm.state.value.sorting.bookmarks == BookmarkSortField.MANUAL }
+        assertEquals(listOf(inside[4], inside[1], inside[0], inside[3], inside[2]), repo.library.value.bookmarks)
+        vm.beginReorder(OrderTarget.BOOKMARKS)
+        assertEquals(listOf("site-4", "site-0", "site-2"), vm.state.value.reorder!!.orderedIds)
+        vm.cancelReorder()
+        vm.openFolder(null)
+        vm.setTagFilter(TagFilter(setOf("work")))
+        vm.select(inside.first())
+        vm.selectAll()
+        assertEquals(setOf("site-0", "site-2", "site-4"), vm.state.value.selectedIds)
+        vm.moveBookmarks(vm.state.value.selectedIds, null)
+        await { !vm.state.value.selectionMode }
+        assertTrue(repo.library.value.bookmarks.all { it.folderId == null })
+        assertEquals(3, repo.library.value.bookmarks.count { "work" in it.tagIds })
+    }
+
     @Test fun filteredReorderPreservesHiddenSlotsAndConcurrentImageMetadata() = runBlocking {
         seed()
         val vm = vm()

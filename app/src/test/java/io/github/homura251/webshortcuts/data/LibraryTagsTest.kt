@@ -14,7 +14,7 @@ class LibraryTagsTest {
 
     @Test fun schemaFourRoundTripPreservesCatalogEmptyTagsAndAssociations() {
         assertEquals(library, BookmarkCodec.decodeLibrary(BookmarkCodec.encode(library)))
-        assertEquals(BookmarkCodec.SCHEMA_VERSION, JSONObject(BookmarkCodec.encode(library)).getInt("schemaVersion"))
+        assertEquals(BookmarkCodec.FLAT_SCHEMA_VERSION, JSONObject(BookmarkCodec.encode(library)).getInt("schemaVersion"))
     }
 
     @Test fun oldSchemasAndRawListsLoadWithoutTagsAndKeepIdentity() {

@@ -2,6 +2,7 @@ package io.github.homura251.webshortcuts.ui
 
 import android.graphics.Bitmap
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.shortcuts.BrowserOption
 import io.github.homura251.webshortcuts.data.IconSourceMode
@@ -36,6 +37,26 @@ data class HomeUiState(
     val browsers: List<BrowserOption> = emptyList(),
     val importingLocal: Boolean = false,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
+    val folders: List<BookmarkFolder> = emptyList(),
+    val folderId: String? = null,
+) {
+    val globalResults get() = query.isNotBlank() || tagFilter.active || sourceFilter != SourceFilter.ALL
+}
+
+internal fun BookmarkItem.inScope(folder: String?, query: String, filter: TagFilter, source: SourceFilter): Boolean {
+    if (source == SourceFilter.WEB && isLocal || source == SourceFilter.LOCAL && !isLocal) return false
+    return query.isNotBlank() || filter.active || source != SourceFilter.ALL || folderId == folder
+}
+
+class FolderActions(
+    val open: (String?) -> Unit = {},
+    val create: (String, String?) -> Unit = { _, _ -> },
+    val rename: (String, String) -> Unit = { _, _ -> },
+    val moveFolder: (String, String?) -> Unit = { _, _ -> },
+    val remove: (String) -> Unit = {},
+    val move: (Set<String>, String?) -> Unit = { _, _ -> },
+    val reorder: (String, String, List<String>) -> Unit = { _, _, _ -> },
+    val editorFolder: (String?) -> Unit = {},
 )
 
 enum class SourceFilter { ALL, WEB, LOCAL }
@@ -52,6 +73,7 @@ data class ReorderUiState(
     val saving: Boolean = false,
     val error: String? = null,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
+    val folderId: String? = null,
 )
 
 enum class TagEditMode { SET, ADD, REMOVE }
@@ -98,6 +120,7 @@ data class EditorUiState(
     val localFileName: String? = null,
     val localDisplayName: String? = null,
     val importingFile: Boolean = false,
+    val folderId: String? = null,
 ) {
     val isLocal: Boolean get() = sourceType != BookmarkSourceType.WEB
 }

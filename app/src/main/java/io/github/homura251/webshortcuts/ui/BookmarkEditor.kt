@@ -122,6 +122,8 @@ internal fun BookmarkEditor(
     browsers: List<BrowserOption> = emptyList(),
     onBrowserChange: (String?) -> Unit = {},
     onImportLocal: () -> Unit = {},
+    folders: List<io.github.homura251.webshortcuts.data.BookmarkFolder> = emptyList(),
+    onFolderChange: (String?) -> Unit = {},
 ) {
     var showBrowserPicker by rememberSaveable(state.id) { mutableStateOf(false) }
     var askDiscard by rememberSaveable(state.id) { mutableStateOf(false) }
@@ -279,6 +281,10 @@ internal fun BookmarkEditor(
                                 ),
                                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                             )
+                        }
+
+                        if (folders.isNotEmpty()) {
+                            EditorFolder(folders, state.folderId, !state.saving && !state.importingFile, onFolderChange)
                         }
 
                         // 2. Unified Icon Studio Card (Preview Stage + Mask Controls + Source Mode + Framing)

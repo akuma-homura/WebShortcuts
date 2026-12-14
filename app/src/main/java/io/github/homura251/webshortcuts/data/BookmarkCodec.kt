@@ -7,6 +7,7 @@ import io.github.homura251.webshortcuts.icons.CropRect
 
 /** Pure serialization, kept separate from Android I/O for deterministic migration tests. */
 object BookmarkCodec {
+    const val FLAT_SCHEMA_VERSION = 5
     const val SCHEMA_VERSION = 6
     const val MAX_BOOKMARKS = 2000
     const val MAX_JSON_BYTES = 4 * 1024 * 1024
@@ -55,7 +56,7 @@ object BookmarkCodec {
         library.tags.forEach { tags.put(JSONObject().put("id", it.id).put("name", it.name)) }
         val root = JSONObject().put("bookmarks", records).put("tags", tags)
         // Folder-free exports are also readable by v5 clients.
-        if (library.folders.isEmpty()) return root.put("schemaVersion", 5).toString()
+        if (library.folders.isEmpty()) return root.put("schemaVersion", FLAT_SCHEMA_VERSION).toString()
         val folders = JSONArray()
         library.folders.forEach { folder ->
             folders.put(JSONObject().put("id", folder.id).put("name", folder.name)

@@ -93,6 +93,7 @@ fun WebShortcutsApp(
     onBrowserChange: (String?) -> Unit = {},
     onImportLocal: () -> Unit = {},
     onSourceFilterChange: (SourceFilter) -> Unit = {},
+    folderActions: FolderActions = FolderActions(),
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -105,6 +106,11 @@ fun WebShortcutsApp(
     val orderedTags = remember(state.bookmarks, state.tags, state.sorting, locale) {
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
     }
+    val folder = state.folders.firstOrNull { it.id == state.folderId }
+    val parentName = state.folders.firstOrNull { it.id == folder?.parentId }?.name ?: stringResource(R.string.folder_root)
+    val goBack = { folderActions.open(if (state.globalResults) state.folderId else folder?.parentId) }
+    BackHandler((folder != null || state.globalResults) && !state.selectionMode && state.editor == null &&
+        state.reorder == null && state.tagEditor == null) { goBack() }
     BackHandler(state.selectionMode && state.tagEditor == null) { tagActions.cancelSelection() }
     var deleteTarget by remember { mutableStateOf<BookmarkItem?>(null) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -122,7 +128,8 @@ fun WebShortcutsApp(
                 title = {
                     Text(
                         text = if (state.selectionMode) stringResource(R.string.selected_bookmark_count, state.selectedIds.size)
-                        else stringResource(R.string.app_name),
+                        else if (state.globalResults && state.folders.isNotEmpty()) stringResource(R.string.folder_all)
+                        else folder?.name ?: stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -133,6 +140,9 @@ fun WebShortcutsApp(
                         ExpressiveTonalIconButton(onClick = tagActions.cancelSelection, enabled = !state.tagSaving) {
                             Icon(Icons.Default.Close, stringResource(R.string.cancel_selection))
                         }
+                    } else if (folder != null || state.globalResults && state.folders.isNotEmpty()) {
+                        FolderBackButton(if (state.globalResults) folder?.name ?: stringResource(R.string.folder_root)
+                            else parentName, goBack)
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -210,7 +220,8 @@ fun WebShortcutsApp(
                 text = stringResource(R.string.add_site),
                 icon = Icons.Default.Add,
                 onClick = { if (!state.transferBusy) onAdd() },
-                visible = !state.loading && state.error == null && state.bookmarks.isNotEmpty() && !state.selectionMode && state.reorder == null,
+                visible = !state.loading && state.error == null && (state.bookmarks.isNotEmpty() || state.folders.isNotEmpty()) &&
+                    !state.selectionMode && !state.tagSaving && state.reorder == null,
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -245,6 +256,7 @@ fun WebShortcutsApp(
                 onDelete = { deleteTarget = it },
                 onClearRefreshSummary = onClearRefreshSummary,
                 tagActions = tagActions,
+                folderActions = folderActions,
                 onShowTagFilter = { showTagFilter = true },
                 onShowSorting = { sortQuery = ""; showSorting = OrderTarget.BOOKMARKS.name },
             )
@@ -269,6 +281,8 @@ fun WebShortcutsApp(
             onCropApply = onCropApply,
             tags = orderedTags,
             onEditTags = tagActions.editEditor,
+            folders = state.folders,
+            onFolderChange = folderActions.editorFolder,
             browsers = state.browsers,
             onBrowserChange = onBrowserChange,
             onImportLocal = onImportLocal,

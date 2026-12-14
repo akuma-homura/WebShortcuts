@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -51,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.TagFilter
@@ -93,17 +92,23 @@ internal fun BookmarkCollection(
     onShowSorting: () -> Unit = {},
     onImportLocal: () -> Unit = {},
     onSourceFilterChange: (SourceFilter) -> Unit = {},
+    folderActions: FolderActions = FolderActions(),
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    val filtered = remember(state.bookmarks, state.tags, state.query, state.tagFilter, state.sorting, state.sourceFilter, locale) {
+    var prompt by remember(state.folderId, state.transferBusy) { mutableStateOf<FolderPrompt?>(null) }
+    prompt?.let { FolderDialogs(it, state, folderActions) { next -> prompt = next } }
+    val byId = remember(state.folders) { state.folders.associateBy { it.id } }
+    val here = byId[state.folderId]
+    val children = remember(state.folders, state.folderId, state.globalResults) {
+        if (state.globalResults) emptyList() else state.folders.filter { it.parentId == state.folderId }
+    }
+    val counts = remember(state.folders, state.bookmarks) {
+        (state.folders.map { it.parentId } + state.bookmarks.map { it.folderId }).groupingBy { it }.eachCount()
+    }
+    val canManage = !state.selectionMode && !state.tagSaving && !state.transferBusy && !state.importingLocal
+    val filtered = remember(state.bookmarks, state.tags, state.query, state.tagFilter, state.sorting, state.sourceFilter, state.folderId, locale) {
         LibraryOrdering.bookmarks(LibrarySnapshot(state.bookmarks, state.tags), state.query, state.tagFilter, state.sorting, locale)
-            .filter {
-                when (state.sourceFilter) {
-                    SourceFilter.ALL -> true
-                    SourceFilter.WEB -> !it.isLocal
-                    SourceFilter.LOCAL -> it.isLocal
-                }
-            }
+            .filter { it.inScope(state.folderId, state.query, state.tagFilter, state.sourceFilter) }
     }
     val orderedTags = remember(state.bookmarks, state.tags, state.sorting, locale) {
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
@@ -112,16 +117,10 @@ internal fun BookmarkCollection(
     // Two narrow cells cannot accommodate enlarged text and both 48dp action targets.
     val columns = if (grid && LocalDensity.current.fontScale < 1.5f) 2 else 1
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        modifier = Modifier
-            .widthIn(max = AppSpacing.contentMaxWidth)
-            .fillMaxSize()
-            .testTag("bookmark_collection"),
-        contentPadding = PaddingValues(start = AppSpacing.page, end = AppSpacing.page, top = 4.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    TouchLibraryGrid(
+        columns, state, filtered, children, here?.parentId, folderActions,
+        holdPage = tagActions.select, holdFolder = { prompt = FolderPrompt.Options(it) },
+    ) { target ->
         if (state.error != null) {
             item(key = "load_error", span = { GridItemSpan(maxLineSpan) }) {
                 ErrorNotice(state.error, title = stringResource(R.string.read_error_title))
@@ -145,10 +144,14 @@ internal fun BookmarkCollection(
                     Text(stringResource(R.string.loading_bookmarks), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            state.bookmarks.isEmpty() && state.error == null -> item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                EmptyBookmarks(onAdd, onImportLocal)
-            }
-            state.bookmarks.isNotEmpty() -> {
+            state.bookmarks.isEmpty() && state.folders.isEmpty() && state.error == null ->
+                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        FolderCreateButton(canManage) { prompt = FolderPrompt.New(null) }
+                        EmptyBookmarks(onAdd, onImportLocal)
+                    }
+                }
+            state.bookmarks.isNotEmpty() || state.folders.isNotEmpty() -> {
                 item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -207,11 +210,11 @@ internal fun BookmarkCollection(
                                 )
                             } else {
                                 ExpressiveStatusPill(
-                                    text = stringResource(R.string.bookmark_count, state.bookmarks.count { !it.isLocal }),
+                                    text = stringResource(R.string.bookmark_count, filtered.count { !it.isLocal }),
                                     icon = Icons.Default.Language,
                                     emphasis = TonalEmphasis.SECONDARY,
                                 )
-                                val localCount = state.bookmarks.count { it.isLocal }
+                                val localCount = filtered.count { it.isLocal }
                                 if (localCount > 0) {
                                     ExpressiveStatusPill(
                                         text = stringResource(R.string.home_local_count, localCount),
@@ -220,6 +223,9 @@ internal fun BookmarkCollection(
                                     )
                                 }
                             }
+                        }
+                        if (!state.globalResults) FolderCreateButton(canManage) {
+                            prompt = FolderPrompt.New(state.folderId)
                         }
                         ExpressiveTonalIconButton(
                             onClick = onShowSorting,
@@ -291,6 +297,11 @@ internal fun BookmarkCollection(
                                 horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
                                 verticalArrangement = Arrangement.spacedBy(AppSpacing.micro),
                             ) {
+                                if (state.folders.isNotEmpty()) ExpressiveTonalButton(
+                                    onClick = { prompt = FolderPrompt.MovePages(state.selectedIds) },
+                                    enabled = state.selectedIds.isNotEmpty() && !state.tagSaving,
+                                    modifier = Modifier.testTag("batch_move"),
+                                ) { Text(stringResource(R.string.folder_move)) }
                                 ExpressiveTonalButton(
                                     onClick = { tagActions.editBatch(false) },
                                     enabled = state.selectedIds.isNotEmpty() && !state.tagSaving,
@@ -318,7 +329,20 @@ internal fun BookmarkCollection(
                         RefreshFeedback(state, onClearRefreshSummary)
                     }
                 }
-                if (filtered.isEmpty()) {
+                if (here != null && !state.globalResults) {
+                    item(key = PARENT_TARGET, span = { GridItemSpan(maxLineSpan) }) {
+                        val parent = byId[here.parentId]?.name ?: stringResource(R.string.folder_root)
+                        FolderTile(stringResource(R.string.folder_parent, parent), null, 0,
+                            target == PARENT_TARGET, canManage, { folderActions.open(here.parentId) })
+                    }
+                }
+                items(children, key = { folderKey(it.id) }, contentType = { "directory" }) { folder ->
+                    FolderTile(folder.name, folder.id, counts[folder.id] ?: 0, target == folderKey(folder.id),
+                        canManage, open = { folderActions.open(folder.id) }, manage = { prompt = FolderPrompt.Options(folder) })
+                }
+                if (filtered.isEmpty() && children.isEmpty() && !state.globalResults) {
+                    item(key = "empty_folder", span = { GridItemSpan(maxLineSpan) }) { EmptyFolder() }
+                } else if (filtered.isEmpty() && state.globalResults) {
                     item(key = "no_results", span = { GridItemSpan(maxLineSpan) }) {
                         TonalCard(
                             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -361,7 +385,7 @@ internal fun BookmarkCollection(
                         }
                     }
                 }
-                items(filtered, key = { it.id }, contentType = { "bookmark" }) { bookmark ->
+                items(filtered, key = { pageKey(it.id) }, contentType = { "bookmark" }) { bookmark ->
                     BookmarkCard(
                         bookmark = bookmark,
                         iconResolver = iconResolver,
@@ -384,6 +408,13 @@ internal fun BookmarkCollection(
                         onSelect = { tagActions.select(bookmark) },
                         interactionBlocked = state.transferBusy || state.tagSaving,
                         browserName = browserLabel(bookmark.browserPackage, state.browsers),
+                        folderPath = if (state.globalResults && byId.isNotEmpty()) {
+                            if (bookmark.folderId == null) stringResource(R.string.folder_root)
+                            else LibraryFolders.path(bookmark.folderId, byId).joinToString(" › ") { it.name }
+                        } else null,
+                        onMove = if (byId.isEmpty()) null else ({ prompt = FolderPrompt.MovePages(setOf(bookmark.id)) }),
+                        gridHandlesHold = !state.selectionMode,
+                        dropTarget = target == pageKey(bookmark.id),
                     )
                 }
             }
