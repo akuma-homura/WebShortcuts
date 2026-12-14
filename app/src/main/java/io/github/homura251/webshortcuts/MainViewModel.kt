@@ -312,6 +312,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
             target = OrderTarget.FOLDERS,
             baseOrder = library.folders.map { it.id },
             orderedIds = ids,
+            query = if (home.folderIndex) home.folderQuery else "",
             epoch = container.transferGate.epoch,
             inline = true,
             initialOrder = ids,
