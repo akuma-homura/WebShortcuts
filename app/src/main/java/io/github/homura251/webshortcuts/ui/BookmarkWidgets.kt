@@ -270,7 +270,7 @@ internal fun BookmarkCard(
             }
         }
         if (tags.isNotEmpty()) {
-            Box {
+            Box(Modifier.excludeFromBookmarkDrag(dragState, "${bookmark.id}:tags")) {
                 BookmarkTagRow(
                     tags = tags,
                     selected = selectedTags,
