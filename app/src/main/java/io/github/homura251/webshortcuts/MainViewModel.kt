@@ -162,7 +162,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
 
     fun setQuery(value: String) {
         val home = mutableState.value
-        if (home.folderIndex || home.selectionMode || home.reorder != null) return
+        if (home.selectionMode || home.reorder != null) return
         savedState[if (home.inFolder) "folder.query" else "home.query"] = value
         mutableState.update { it.copy(query = value) }
     }
@@ -278,9 +278,9 @@ class MainViewModel(application: Application, private val savedState: SavedState
     /** Start from the displayed order without changing the user's sorting preference until a drop is saved. */
     fun beginBookmarkDrag(visibleIds: List<String>): Boolean {
         val home = mutableState.value
-        if (home.folderIndex || home.loading || home.error != null || home.selectionMode || home.tagSaving || home.importingLocal ||
+        if (home.loading || home.error != null || home.selectionMode || home.tagSaving || home.importingLocal ||
             home.editor != null || home.tagEditor != null || transferBlocked()) return false
-        if (visibleIds.size < 2) return false
+        if (visibleIds.isEmpty()) return false
         val library = repository.library.value
         val ids = visibleIds.toList()
         val draft = ReorderUiState(
@@ -296,6 +296,27 @@ class MainViewModel(application: Application, private val savedState: SavedState
             folder = home.activeFolder,
         )
         // Stale UI IDs, duplicate IDs and a changed filter must never move hidden or missing items.
+        if (!reorderMatches(draft, library)) return false
+        publishReorder(draft)
+        return true
+    }
+
+    /** Folder rows use the same long-press drag lifecycle as bookmarks. */
+    fun beginFolderDrag(visibleIds: List<String>): Boolean {
+        val home = mutableState.value
+        if (home.loading || home.error != null || home.selectionMode || home.folderSaving || home.tagSaving ||
+            home.editor != null || home.tagEditor != null || transferBlocked() || visibleIds.isEmpty()) return false
+        val library = repository.library.value
+        val ids = visibleIds.toList()
+        val draft = ReorderUiState(
+            target = OrderTarget.FOLDERS,
+            baseOrder = library.folders.map { it.id },
+            orderedIds = ids,
+            epoch = container.transferGate.epoch,
+            inline = true,
+            initialOrder = ids,
+            folder = home.activeFolder,
+        )
         if (!reorderMatches(draft, library)) return false
         publishReorder(draft)
         return true
@@ -333,9 +354,16 @@ class MainViewModel(application: Application, private val savedState: SavedState
                         OrderTarget.FOLDERS -> repository.reorderFolders(draft.baseOrder, draft.orderedIds)
                     }
                     if (draft.inline) {
-                        val sorting = container.sortPreferences.state.value.copy(bookmarks = BookmarkSortField.MANUAL)
-                        container.sortPreferences.update(sorting)
-                        mutableState.update { it.copy(sorting = sorting) }
+                        val current = container.sortPreferences.state.value
+                        val sorting = when (draft.target) {
+                            OrderTarget.BOOKMARKS -> current.copy(bookmarks = BookmarkSortField.MANUAL)
+                            OrderTarget.FOLDERS -> current.copy(folders = FolderSortField.MANUAL)
+                            OrderTarget.TAGS -> current
+                        }
+                        if (sorting != current) {
+                            container.sortPreferences.update(sorting)
+                            mutableState.update { it.copy(sorting = sorting) }
+                        }
                     }
                 }
                 publishReorder(null)
@@ -365,10 +393,9 @@ class MainViewModel(application: Application, private val savedState: SavedState
 
     private fun reorderMatches(draft: ReorderUiState, library: LibrarySnapshot): Boolean {
         val home = mutableState.value
-        if (draft.target == OrderTarget.BOOKMARKS && (home.folderIndex || draft.query != home.query ||
+        if (draft.target == OrderTarget.BOOKMARKS && (draft.query != home.query ||
             draft.filter != home.tagFilter || draft.sourceFilter != home.sourceFilter)) return false
-        if (draft.target == OrderTarget.FOLDERS && (home.page != HomePage.FOLDERS ||
-            (home.folderIndex && draft.query != home.folderQuery))) return false
+        if (draft.target == OrderTarget.FOLDERS && draft.folder != home.activeFolder) return false
         if (draft.target != OrderTarget.TAGS && draft.folder != home.activeFolder) return false
         return library.orderIds(draft.target) == draft.baseOrder && draft.orderedIds.distinct().size == draft.orderedIds.size &&
             reorderScope(draft, library).toSet() == draft.orderedIds.toSet()
@@ -407,7 +434,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
     fun select(item: BookmarkItem) {
         if (transferBlocked() || mutableState.value.tagSaving) return
         val home = mutableState.value
-        if (home.loading || home.error != null || home.folderIndex || item.id !in home.visibleBookmarkIds()) return
+        if (home.loading || home.error != null || item.id !in home.visibleBookmarkIds()) return
         val selected = if (item.id in home.selectedIds) home.selectedIds - item.id else home.selectedIds + item.id
         savedState["home.selecting"] = true
         savedState["home.selected"] = ArrayList(selected)
@@ -416,10 +443,11 @@ class MainViewModel(application: Application, private val savedState: SavedState
 
     private fun BookmarkScope.idsIn(library: LibrarySnapshot): List<String> =
         LibraryTags.filter(library.bookmarks, library.tags, query, filter)
-            .filter { (folder == null || it.folderId == folder.id) && matchesSource(it, source) }.map { it.id }
+            .filter { if (folder == null) it.folderId == null else it.folderId == folder.id }
+            .filter { matchesSource(it, source) }.map { it.id }
 
     private fun HomeUiState.visibleBookmarkIds(): Set<String> =
-        if (folderIndex) emptySet() else BookmarkScope(query, tagFilter, sourceFilter, activeFolder)
+        BookmarkScope(query, tagFilter, sourceFilter, activeFolder)
             .idsIn(LibrarySnapshot(bookmarks, tags, folders)).toSet()
 
     fun selectAll() {
@@ -608,9 +636,23 @@ class MainViewModel(application: Application, private val savedState: SavedState
         notify("已删除文件夹，其中的收藏已移至未归档")
     }
 
+    fun moveFolder(id: String, parentId: String?) = mutateFolder {
+        repository.moveFolder(id, parentId)
+        notify("文件夹已移动")
+    }
+
+    fun moveBookmarkToFolder(id: String, folderId: String?) = mutateFolder {
+        repository.moveBookmarks(setOf(id), folderId)
+        notify("收藏已移动")
+    }
+
+    fun addTagToBookmark(bookmarkId: String, tagId: String) = mutateCatalog {
+        repository.applyTags(setOf(bookmarkId), TagChanges(addIds = setOf(tagId)))
+    }
+
     fun moveSelectedBookmarks(folderId: String?) {
         val home = mutableState.value
-        if (!home.selectionMode || home.selectedIds.isEmpty() || home.folderIndex) return
+        if (!home.selectionMode || home.selectedIds.isEmpty()) return
         val scope = BookmarkScope(home.query, home.tagFilter, home.sourceFilter, home.activeFolder)
         mutateFolder(moving = true) {
             val current = repository.librarySnapshot()

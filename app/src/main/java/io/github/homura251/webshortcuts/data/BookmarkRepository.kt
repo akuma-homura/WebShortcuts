@@ -176,6 +176,25 @@ class BookmarkRepository(context: Context) {
         }
     }
 
+    /** Move a folder without changing its identity or contents; cycles and duplicate siblings are rejected. */
+    suspend fun moveFolder(id: String, parentId: String?) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val old = mutableLibrary.value
+            val folder = old.folders.firstOrNull { it.id == id } ?: error("文件夹已被删除")
+            check(parentId == null || old.folders.any { it.id == parentId }) { "目标文件夹已被删除" }
+            val descendants = LibraryFolders.descendantIds(old.folders, id)
+            require(parentId != id && parentId !in descendants) { "不能将文件夹移动到自身或其子文件夹" }
+            require(old.folders.none {
+                it.id != id && it.parentId == parentId && LibraryFolders.key(it.name) == LibraryFolders.key(folder.name)
+            }) { "目标位置已存在同名文件夹" }
+            val updated = old.copy(folders = old.folders.map {
+                if (it.id == id) it.copy(parentId = parentId) else it
+            })
+            if (updated != old) writeToDisk(updated)
+        }
+    }
+
     /** Remove the directory tree in one commit, retaining all bookmarks and independent tag links. */
     suspend fun deleteFolder(id: String) = withContext(Dispatchers.IO) {
         mutex.withLock {

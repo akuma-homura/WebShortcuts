@@ -94,6 +94,7 @@ data class SortActions(
     val save: () -> Unit = {},
     val cancel: () -> Unit = {},
     val beginDrag: (List<String>) -> Boolean = { false },
+    val beginFolderDrag: (List<String>) -> Boolean = { false },
 )
 
 @Composable
