@@ -219,6 +219,7 @@ class HomeDragSortUiTest {
         // Scroll only enough to expose the destination; aligning it at the top could hide the
         // source card. Use the full layout size because boundsInRoot clips a partially visible card.
         val collection = compose.onNodeWithTag("bookmark_collection")
+        collection.performScrollToNode(hasTestTag("bookmark_card_$id"))
         val viewport = collection.fetchSemanticsNode().boundsInRoot
         val target = compose.onNodeWithTag("bookmark_card_$id").fetchSemanticsNode()
         val scroll = (target.positionInRoot.y + target.size.height - viewport.bottom + 8f).coerceAtLeast(0f)
