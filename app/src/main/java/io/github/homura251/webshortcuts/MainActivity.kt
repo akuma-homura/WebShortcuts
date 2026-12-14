@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
                         save = viewModel::saveReorder, cancel = viewModel::cancelReorder),
                     folderActions = io.github.homura251.webshortcuts.ui.FolderActions(
                         open = viewModel::openFolder, create = viewModel::createFolder,
+                        createAndMove = viewModel::createAndMove,
                         rename = viewModel::renameFolder, moveFolder = viewModel::moveFolder,
                         remove = viewModel::removeFolder, move = viewModel::moveBookmarks,
                         reorder = viewModel::reorderDirect, editorFolder = viewModel::setEditorFolder,

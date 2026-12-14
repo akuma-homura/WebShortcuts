@@ -63,12 +63,14 @@ class TagViewModelTest {
         assertNull(vm.state.value.editor!!.folderId)
         vm.setEditorFolder(folder.id)
         assertNull(repo.find(item.id)!!.folderId)
+        stores.last().clear()
         val restored = viewModel(handle)
         assertEquals(folder.id, restored.state.value.folderId)
         assertEquals(folder.id, restored.state.value.editor!!.folderId)
         restored.save()
         await { restored.state.value.editor == null }
         assertEquals(folder.id, repo.find(item.id)!!.folderId)
+        assertEquals(item.imageVersion, repo.find(item.id)!!.imageVersion)
         assertEquals(item.tagIds, repo.find(item.id)!!.tagIds)
         assertEquals(1, repo.library.value.bookmarks.size)
     }

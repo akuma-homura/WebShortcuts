@@ -98,6 +98,27 @@ class SortingUiTest {
         }
     }
 
+    @Test fun dragToTagAndNewFolderTargetsActsOnTheOriginalWithoutIntermediateModes() {
+        val page = items.first()
+        val home = HomeUiState(bookmarks = listOf(page), loading = false)
+        var edited: BookmarkItem? = null
+        var created: Pair<String, Set<String>>? = null
+        compose.setContent {
+            WebShortcutsTheme(dynamicColor = false) {
+                BookmarkCollection(home, resolver, LayoutMode.LIST,
+                    {}, {}, {}, { fail("unexpected open") }, {}, {}, {}, {}, {}, {},
+                    tagActions = TagActions(edit = { edited = it }),
+                    folderActions = FolderActions(createAndMove = { name, _, ids -> created = name to ids }))
+            }
+        }
+        dragCard("bookmark_card_site-0", "open_tag_filter")
+        compose.runOnIdle { assertEquals(page, edited) }
+        dragCard("bookmark_card_site-0", "folder_create")
+        compose.onNodeWithTag("folder_name").performTextInput("Inbox")
+        compose.onNodeWithTag("folder_save").performClick()
+        compose.runOnIdle { assertEquals("Inbox" to setOf(page.id), created) }
+    }
+
     @Test fun foldersOpenDirectlyAndTagsFindTheOriginalInAnotherFolder() {
         val folder = BookmarkFolder("inbox", "Inbox")
         val tag = BookmarkTag("tag", "Work")

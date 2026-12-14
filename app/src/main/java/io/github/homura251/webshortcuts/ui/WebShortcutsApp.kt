@@ -112,6 +112,8 @@ fun WebShortcutsApp(
     BackHandler((folder != null || state.globalResults) && !state.selectionMode && state.editor == null &&
         state.reorder == null && state.tagEditor == null) { goBack() }
     BackHandler(state.selectionMode && state.tagEditor == null) { tagActions.cancelSelection() }
+    var batchPrompt by remember(state.selectionMode, state.transferBusy) { mutableStateOf<FolderPrompt?>(null) }
+    batchPrompt?.let { FolderDialogs(it, state, folderActions) { next -> batchPrompt = next } }
     var deleteTarget by remember { mutableStateOf<BookmarkItem?>(null) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val autoCount = state.bookmarks.count { !it.isLocal && it.selectedIconSource == IconSourceMode.AUTO }
@@ -152,6 +154,14 @@ fun WebShortcutsApp(
                 ),
                 actions = {
                     if (state.selectionMode) {
+                        ExpressiveTextButton(
+                            onClick = {
+                                batchPrompt = if (state.folders.isEmpty()) FolderPrompt.New(null, state.selectedIds)
+                                    else FolderPrompt.MovePages(state.selectedIds)
+                            },
+                            enabled = state.selectedIds.isNotEmpty() && !state.tagSaving,
+                            modifier = Modifier.testTag("batch_move"),
+                        ) { Text(stringResource(R.string.folder_move)) }
                         ExpressiveTextButton(
                             onClick = tagActions.selectAll,
                             enabled = !state.tagSaving,

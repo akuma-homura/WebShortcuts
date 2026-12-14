@@ -2,6 +2,11 @@ package io.github.homura251.webshortcuts.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -13,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,7 +28,7 @@ import io.github.homura251.webshortcuts.ui.components.*
 import io.github.homura251.webshortcuts.ui.theme.AppSpacing
 
 internal sealed interface FolderPrompt {
-    data class New(val parent: String?) : FolderPrompt
+    data class New(val parent: String?, val ids: Set<String> = emptySet()) : FolderPrompt
     data class Options(val folder: BookmarkFolder) : FolderPrompt
     data class Rename(val folder: BookmarkFolder) : FolderPrompt
     data class Dissolve(val folder: BookmarkFolder) : FolderPrompt
@@ -33,8 +37,8 @@ internal sealed interface FolderPrompt {
 }
 
 @Composable
-internal fun FolderCreateButton(enabled: Boolean, onCreate: () -> Unit) {
-    ExpressiveTonalIconButton(onCreate, enabled = enabled, modifier = Modifier.testTag("folder_create")) {
+internal fun FolderCreateButton(enabled: Boolean, modifier: Modifier = Modifier, highlighted: Boolean = false, onCreate: () -> Unit) {
+    ExpressiveTonalIconButton(onCreate, enabled = enabled, highlighted = highlighted, modifier = modifier.testTag("folder_create")) {
         Icon(painterResource(R.drawable.symbol_new_folder), stringResource(R.string.folder_new))
     }
 }
@@ -75,9 +79,7 @@ internal fun FolderTile(
             if (manage != null) ExpressiveIconButton(
                 manage, enabled = enabled, modifier = Modifier.testTag("folder_options_$id"),
             ) {
-                Text("⋮", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics {
-                    contentDescription = label
-                })
+                Icon(painterResource(R.drawable.symbol_more), contentDescription = label)
             }
         }
     }
@@ -107,28 +109,40 @@ internal fun FolderDialogs(
     when (prompt) {
         is FolderPrompt.New, is FolderPrompt.Rename -> {
             val editing = (prompt as? FolderPrompt.Rename)?.folder
-            val parent = (prompt as? FolderPrompt.New)?.parent ?: editing?.parentId
+            val creating = prompt as? FolderPrompt.New
+            val ids = creating?.ids.orEmpty()
+            val parent = creating?.parent ?: editing?.parentId
+            val focus = remember { FocusRequester() }
             var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
             val duplicate = home.folders.any {
                 it.id != editing?.id && it.parentId == parent && it.name.equals(name.trim(), ignoreCase = true)
+            }
+            val valid = name.isNotBlank() && !duplicate && !home.tagSaving
+            val save = {
+                if (valid) {
+                    when {
+                        editing != null -> actions.rename(editing.id, name)
+                        ids.isNotEmpty() -> actions.createAndMove(name, parent, ids)
+                        else -> actions.create(name, parent)
+                    }
+                    dismiss()
+                }
             }
             ExpressiveAlertDialog(
                 onDismissRequest = dismiss,
                 title = { Text(stringResource(if (editing == null) R.string.folder_new else R.string.folder_rename)) },
                 text = {
+                    LaunchedEffect(Unit) { focus.requestFocus() }
                     ExpressiveTextField(name, { name = it.take(80) }, stringResource(R.string.folder_name),
-                        modifier = Modifier.testTag("folder_name"), isError = duplicate,
+                        modifier = Modifier.testTag("folder_name").focusRequester(focus), isError = duplicate,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { save() }),
                         supportingText = if (duplicate) stringResource(R.string.folder_name_taken) else null)
                 },
                 confirmButton = {
                     ExpressiveButton(
-                        onClick = {
-                            if (editing == null) actions.create(name, parent) else actions.rename(editing.id, name)
-                            dismiss()
-                        },
-                        enabled = name.isNotBlank() && !duplicate && !home.tagSaving,
-                        modifier = Modifier.testTag("folder_save"),
-                    ) { Text(stringResource(R.string.save)) }
+                        onClick = save, enabled = valid, modifier = Modifier.testTag("folder_save"),
+                    ) { Text(stringResource(if (ids.isEmpty()) R.string.save else R.string.folder_create_move)) }
                 },
                 dismissButton = { CancelFolder(dismiss) },
             )
@@ -160,7 +174,10 @@ internal fun FolderDialogs(
             prompt.folder.id, dismiss) { actions.moveFolder(prompt.folder.id, it); dismiss() }
         is FolderPrompt.MovePages -> FolderPicker(home.folders,
             home.bookmarks.filter { it.id in prompt.ids }.map { it.folderId }.toSet(),
-            null, dismiss) { actions.move(prompt.ids, it); dismiss() }
+            null, dismiss, newFolder = { show(FolderPrompt.New(home.folderId, prompt.ids)) }) {
+            actions.move(prompt.ids, it)
+            dismiss()
+        }
     }
 }
 
@@ -170,6 +187,7 @@ private fun FolderPicker(
     current: Set<String?>,
     exclude: String?,
     dismiss: () -> Unit,
+    newFolder: (() -> Unit)? = null,
     choose: (String?) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -202,7 +220,12 @@ private fun FolderPicker(
                 }
             }
         },
-        confirmButton = { CancelFolder(dismiss) },
+        confirmButton = {
+            if (newFolder != null) ExpressiveTonalButton(newFolder, modifier = Modifier.testTag("destination_new")) {
+                Text(stringResource(R.string.folder_create_move))
+            } else CancelFolder(dismiss)
+        },
+        dismissButton = if (newFolder == null) null else ({ CancelFolder(dismiss) }),
     )
 }
 

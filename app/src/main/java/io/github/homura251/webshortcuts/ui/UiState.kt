@@ -51,6 +51,7 @@ internal fun BookmarkItem.inScope(folder: String?, query: String, filter: TagFil
 class FolderActions(
     val open: (String?) -> Unit = {},
     val create: (String, String?) -> Unit = { _, _ -> },
+    val createAndMove: (String, String?, Set<String>) -> Unit = { _, _, _ -> },
     val rename: (String, String) -> Unit = { _, _ -> },
     val moveFolder: (String, String?) -> Unit = { _, _ -> },
     val remove: (String) -> Unit = {},

@@ -41,9 +41,11 @@ class BookmarkRepositoryTest {
         assertEquals(original, metadata.readText())
         repo.createFolder("Parent", null)
         val parent = repo.library.value.folders.single().id
-        repo.createFolder("Child", parent)
+        assertTrue(runCatching { repo.createFolder("Invalid", parent, setOf(a.id, "missing")) }.isFailure)
+        assertEquals(1, repo.library.value.folders.size)
+        repo.createFolder("Child", parent, setOf(a.id))
         val child = repo.library.value.folders.last().id
-        repo.moveBookmarks(setOf(a.id), child)
+        assertEquals(child, repo.find(a.id)!!.folderId)
         val tag = repo.createTag("Shared")
         repo.applyTags(setOf(a.id, b.id), TagChanges(addIds = setOf(tag.id)))
         repo.renameFolder(child, "Renamed")

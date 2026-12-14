@@ -232,6 +232,11 @@ class MainViewModel(application: Application, private val savedState: SavedState
     }
 
     fun createFolder(name: String, parent: String?) = organize("已新建文件夹") { repository.createFolder(name, parent) }
+    fun createAndMove(name: String, parent: String?, ids: Set<String>) =
+        organize("已新建文件夹并移入 ${ids.size} 项", clearSelection = mutableState.value.selectionMode) {
+            repository.createFolder(name, parent, ids)
+        }
+
     fun renameFolder(id: String, name: String) = organize("已重命名") { repository.renameFolder(id, name) }
     fun moveFolder(id: String, parent: String?) = organize("已移动文件夹") { repository.moveFolder(id, parent) }
     fun removeFolder(id: String) = organize("已移除文件夹，内容保留在上一级") { repository.removeFolder(id) }
@@ -875,7 +880,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
         val pendingCustom = customImage
         val pendingOriginal = customOriginal.takeIf { customOriginalDirty }
         val changes = TagChanges(editor.tagIds - editor.initialTagIds, editor.initialTagIds - editor.tagIds, editor.newTagNames)
-        val tagsOnly = !editor.isNew && original?.let {
+        val folderChanged = editor.folderId != original?.folderId
+        val organizationOnly = !editor.isNew && original?.let {
             it.title == title && it.url == url && it.selectedIconSource == editor.mode &&
                 it.browserPackage == editor.browserPackage && it.sourceType == editor.sourceType &&
                 it.localFileName == editor.localFileName && it.localDisplayName == editor.localDisplayName
@@ -891,8 +897,11 @@ class MainViewModel(application: Application, private val savedState: SavedState
                     val latest = repository.find(editor.id)
                     check(editor.isNew || latest != null) { "此收藏已被删除" }
                     val previous = latest ?: original
-                    if (tagsOnly) {
-                        repository.applyTags(setOf(editor.id), changes)
+                    if (organizationOnly) {
+                        if (folderChanged) {
+                            // Save folder and tag deltas together, preserving the latest icon and launcher revision.
+                            repository.save(checkNotNull(latest).copy(folderId = editor.folderId), changes)
+                        } else repository.applyTags(setOf(editor.id), changes)
                         saved = true
                         synced = true
                         return@withLock
@@ -916,7 +925,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
                         lastFetchedAt = if (pendingAuto != null) autoImageFetchedAt ?: now else previous?.lastFetchedAt.takeIf { sameUrl },
                         iconDescription = pendingAuto?.description ?: previous?.iconDescription.takeIf { sameUrl },
                         createdAt = previous?.createdAt ?: now, updatedAt = now,
-                        tagIds = previous?.tagIds.orEmpty(), folderId = editor.folderId,
+                        tagIds = previous?.tagIds.orEmpty(),
+                        folderId = if (editor.isNew || folderChanged) editor.folderId else previous?.folderId,
                         browserPackage = if (editor.isLocal) null else editor.browserPackage,
                         sourceType = editor.sourceType, localFileName = editor.localFileName,
                         localDisplayName = editor.localDisplayName,
@@ -937,7 +947,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
             }
             closeEditor()
             notify(when {
-                tagsOnly -> "标签已保存"
+                organizationOnly -> if (folderChanged) "位置和标签已保存" else "标签已保存"
                 backgroundFetch != null -> "已保存，正在继续获取网站图标"
                 !synced -> "已保存；桌面更新暂未完成，可在收藏菜单中重试"
                 wasPinned -> "已保存并请求更新桌面快捷方式"

@@ -9,12 +9,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -117,9 +116,11 @@ internal fun BookmarkCollection(
     // Two narrow cells cannot accommodate enlarged text and both 48dp action targets.
     val columns = if (grid && LocalDensity.current.fontScale < 1.5f) 2 else 1
 
+    val zones = remember { LibraryDropZones() }
     TouchLibraryGrid(
         columns, state, filtered, children, here?.parentId, folderActions,
         holdPage = tagActions.select, holdFolder = { prompt = FolderPrompt.Options(it) },
+        zones = zones, editTags = tagActions.edit, createFor = { prompt = FolderPrompt.New(state.folderId, setOf(it.id)) },
     ) { target ->
         if (state.error != null) {
             item(key = "load_error", span = { GridItemSpan(maxLineSpan) }) {
@@ -169,8 +170,8 @@ internal fun BookmarkCollection(
                         ExpressiveTonalIconButton(
                             onClick = onShowTagFilter,
                             enabled = !state.selectionMode,
-                            highlighted = state.tagFilter.active,
-                            modifier = Modifier.size(52.dp).testTag("open_tag_filter"),
+                            highlighted = state.tagFilter.active || target == TAG_TARGET,
+                            modifier = Modifier.size(52.dp).testTag("open_tag_filter").onGloballyPositioned { zones.tag = it },
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Label, stringResource(R.string.filter_tags))
                         }
@@ -224,7 +225,9 @@ internal fun BookmarkCollection(
                                 }
                             }
                         }
-                        if (!state.globalResults) FolderCreateButton(canManage) {
+                        if (!state.globalResults) FolderCreateButton(
+                            canManage, Modifier.onGloballyPositioned { zones.create = it }, target == NEW_TARGET,
+                        ) {
                             prompt = FolderPrompt.New(state.folderId)
                         }
                         ExpressiveTonalIconButton(
@@ -297,11 +300,6 @@ internal fun BookmarkCollection(
                                 horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
                                 verticalArrangement = Arrangement.spacedBy(AppSpacing.micro),
                             ) {
-                                if (state.folders.isNotEmpty()) ExpressiveTonalButton(
-                                    onClick = { prompt = FolderPrompt.MovePages(state.selectedIds) },
-                                    enabled = state.selectedIds.isNotEmpty() && !state.tagSaving,
-                                    modifier = Modifier.testTag("batch_move"),
-                                ) { Text(stringResource(R.string.folder_move)) }
                                 ExpressiveTonalButton(
                                     onClick = { tagActions.editBatch(false) },
                                     enabled = state.selectedIds.isNotEmpty() && !state.tagSaving,
@@ -412,7 +410,10 @@ internal fun BookmarkCollection(
                             if (bookmark.folderId == null) stringResource(R.string.folder_root)
                             else LibraryFolders.path(bookmark.folderId, byId).joinToString(" › ") { it.name }
                         } else null,
-                        onMove = if (byId.isEmpty()) null else ({ prompt = FolderPrompt.MovePages(setOf(bookmark.id)) }),
+                        onMove = {
+                            prompt = if (byId.isEmpty()) FolderPrompt.New(null, setOf(bookmark.id))
+                            else FolderPrompt.MovePages(setOf(bookmark.id))
+                        },
                         gridHandlesHold = !state.selectionMode,
                         dropTarget = target == pageKey(bookmark.id),
                     )

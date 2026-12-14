@@ -49,6 +49,10 @@ class TagTransferTest {
         val other = item.copy(id = "other", folderId = child.id)
         val source = LibrarySnapshot(listOf(item.copy(folderId = parent.id), other), listOf(localTag), listOf(child, parent))
         repo.replaceAll(source)
+        val html = manager.prepareExport(TransferFormat.BOOKMARKS_HTML, token()) {}
+        val flat = BookmarkHtmlCodec.decode(File(context.cacheDir, "transfers/${html.token}/export.html").readBytes())
+        assertNull(flat.items.single().folderId)
+        assertEquals(source, repo.library.value)
         val zip = manager.prepareExport(TransferFormat.BACKUP_ZIP, token()) {}
         val uri = Uri.fromFile(File(context.cacheDir, "transfers/${zip.token}/export.zip"))
         val local = BookmarkFolder("local", "WORK")

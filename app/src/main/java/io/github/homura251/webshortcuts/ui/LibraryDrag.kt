@@ -16,12 +16,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
@@ -29,18 +30,39 @@ import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.ui.theme.AppSpacing
 
 internal const val PARENT_TARGET = "folder:up"
+internal const val TAG_TARGET = "action:tag"
+internal const val NEW_TARGET = "action:new"
+
+/** Hit test only the real 48dp controls, not the surrounding search or sort row. */
+internal class LibraryDropZones {
+    var grid: LayoutCoordinates? = null
+    var tag: LayoutCoordinates? = null
+    var create: LayoutCoordinates? = null
+
+    fun action(point: Offset): String? {
+        val origin = grid?.takeIf { it.isAttached } ?: return null
+        fun inside(control: LayoutCoordinates?) = control != null && control.isAttached &&
+            origin.localBoundingBoxOf(control, clipBounds = true).contains(point)
+        return when {
+            inside(tag) -> TAG_TARGET
+            inside(create) -> NEW_TARGET
+            else -> null
+        }
+    }
+}
 internal fun folderKey(id: String) = "directory:$id"
 internal fun pageKey(id: String) = "page:$id"
 
 private data class Drag(val key: String, val point: Offset, val moving: Boolean = false)
 
-private fun LazyGridState.hit(point: Offset): String? {
+private fun LazyGridState.hit(point: Offset, sidePadding: Float): String? {
     val view = layoutInfo
     if (point.x < 0 || point.x >= view.viewportSize.width || point.y < 0 || point.y >= view.viewportSize.height) return null
     // Item offsets are relative to content start; the viewport also includes top padding.
+    val x = point.x - sidePadding
     val y = point.y + view.viewportStartOffset
     return view.visibleItemsInfo.firstOrNull {
-        point.x >= it.offset.x && point.x < it.offset.x + it.size.width &&
+        x >= it.offset.x && x < it.offset.x + it.size.width &&
             y >= it.offset.y && y < it.offset.y + it.size.height
     }?.key as? String
 }
@@ -56,6 +78,9 @@ internal fun TouchLibraryGrid(
     actions: FolderActions,
     holdPage: (BookmarkItem) -> Unit,
     holdFolder: (BookmarkFolder) -> Unit,
+    zones: LibraryDropZones,
+    editTags: (BookmarkItem) -> Unit,
+    createFor: (BookmarkItem) -> Unit,
     content: LazyGridScope.(String?) -> Unit,
 ) {
     val grid = rememberLazyGridState()
@@ -67,7 +92,10 @@ internal fun TouchLibraryGrid(
     val currentActions by rememberUpdatedState(actions)
     val currentPageHold by rememberUpdatedState(holdPage)
     val currentFolderHold by rememberUpdatedState(holdFolder)
+    val currentEdit by rememberUpdatedState(editTags)
+    val currentCreate by rememberUpdatedState(createFor)
     var drag by remember { mutableStateOf<Drag?>(null) }
+    val sidePadding = with(LocalDensity.current) { AppSpacing.page.roundToPx().toFloat() }
     val edge = with(LocalDensity.current) { AppSpacing.minimumTouchTarget.toPx() }
 
     LaunchedEffect(home.folderId, home.globalResults) {
@@ -97,7 +125,7 @@ internal fun TouchLibraryGrid(
         awaitEachGesture {
             // Observe ordinary taps and scrolls, don't intercept them.
             val down = awaitFirstDown(requireUnconsumed = false)
-            val key = grid.hit(down.position) ?: return@awaitEachGesture
+            val key = grid.hit(down.position, sidePadding) ?: return@awaitEachGesture
             val page = byPage[key]
             val folder = byFolder[key]
             if (page == null && folder == null) return@awaitEachGesture
@@ -121,7 +149,13 @@ internal fun TouchLibraryGrid(
                         if (folder != null) currentFolderHold(folder)
                         break
                     }
-                    val target = grid.hit(change.position) ?: break
+                    if (page != null) {
+                        when (zones.action(change.position)) {
+                            TAG_TARGET -> { currentEdit(page); break }
+                            NEW_TARGET -> { currentCreate(page); break }
+                        }
+                    }
+                    val target = grid.hit(change.position, sidePadding) ?: break
                     if (target == key) break
                     val destination = byFolder[target]
                     if (destination != null || target == PARENT_TARGET) {
@@ -140,13 +174,14 @@ internal fun TouchLibraryGrid(
     }
 
     val active = drag
-    val target = if (active?.moving == true) grid.hit(active.point)?.takeIf {
+    val hover = if (active?.moving == true && active.key in byPage) zones.action(active.point) else null
+    val target = hover ?: if (active?.moving == true) grid.hit(active.point, sidePadding)?.takeIf {
         it != active.key && (it == PARENT_TARGET || it in byFolder || active.key in byPage && it in byPage)
     } else null
     Box(modifier = Modifier.widthIn(max = AppSpacing.contentMaxWidth).fillMaxSize()) {
         LazyVerticalGrid(
             state = grid, columns = GridCells.Fixed(columns),
-            modifier = Modifier.fillMaxSize().testTag("bookmark_collection").then(gesture),
+            modifier = Modifier.fillMaxSize().testTag("bookmark_collection").onGloballyPositioned { zones.grid = it }.then(gesture),
             contentPadding = PaddingValues(start = AppSpacing.page, end = AppSpacing.page,
                 top = AppSpacing.micro, bottom = AppSpacing.minimumTouchTarget * 2),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.related),
@@ -156,6 +191,8 @@ internal fun TouchLibraryGrid(
             val overPage = byPage[target]
             val overFolder = byFolder[target]
             val prompt = when {
+                target == TAG_TARGET -> stringResource(R.string.folder_tag_target)
+                target == NEW_TARGET -> stringResource(R.string.folder_new_target)
                 target == PARENT_TARGET -> stringResource(R.string.folder_drag_move,
                     home.folders.find { it.id == parentId }?.name ?: stringResource(R.string.folder_root))
                 overFolder != null -> stringResource(R.string.folder_drag_move, overFolder.name)

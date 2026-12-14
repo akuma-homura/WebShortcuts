@@ -1,6 +1,9 @@
 <resources>
     <string name="folder_new">新建文件夹</string>
     <string name="folder_rename">重命名</string>
+    <string name="folder_create_move">新建并移入</string>
+    <string name="folder_new_target">松手新建文件夹并移入</string>
+    <string name="folder_tag_target">松手编辑这条收藏的标签</string>
     <string name="folder_name">文件夹名称</string>
     <string name="folder_name_taken">同一级已有同名文件夹</string>
     <string name="folder_manage">管理文件夹 %1$s</string>

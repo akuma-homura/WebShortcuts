@@ -163,8 +163,12 @@ class BookmarkRepository(context: Context) {
         }
     }
 
-    suspend fun createFolder(name: String, parentId: String?) = updateFolders { old ->
-        old.copy(folders = old.folders + BookmarkFolder(name = LibraryFolders.name(name), parentId = parentId))
+    suspend fun createFolder(name: String, parentId: String?, moveIds: Set<String> = emptySet()) = updateFolders { old ->
+        val folder = BookmarkFolder(name = LibraryFolders.name(name), parentId = parentId)
+        require(old.bookmarks.count { it.id in moveIds } == moveIds.size) { "所选收藏已发生变化" }
+        old.copy(folders = old.folders + folder, bookmarks = old.bookmarks.map {
+            if (it.id in moveIds) it.copy(folderId = folder.id) else it
+        })
     }
 
     suspend fun renameFolder(id: String, name: String) = changeFolder(id) { it.copy(name = LibraryFolders.name(name)) }

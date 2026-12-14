@@ -53,7 +53,7 @@ internal object BookmarkHtmlCodec {
         // Standard browser-bookmark HTML cannot carry local documents or browser choices.
         // TransferManager reports the omitted document count and recommends ZIP for a full copy.
         val websites = items.filterNot(BookmarkItem::isLocal)
-        BookmarkCodec.encode(websites.map { it.copy(tagIds = emptySet()) })
+        BookmarkCodec.encode(websites.map { it.copy(tagIds = emptySet(), folderId = null) })
         val html = buildString {
             append("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n")
             append("<TITLE>WebShortcuts Bookmarks</TITLE>\n<H1>WebShortcuts</H1>\n<DL><p>\n")
