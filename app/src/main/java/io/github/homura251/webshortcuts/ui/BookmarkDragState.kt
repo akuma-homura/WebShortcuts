@@ -151,7 +151,9 @@ internal class BookmarkDragState(val grid: LazyGridState) {
 
     fun finish() {
         val id = draggedId ?: return
-        val rootPoint = coordinates?.takeIf { it.isAttached }?.localToRoot(center)
+        val rootPoint = coordinates?.takeIf { it.isAttached }?.localToRoot(
+            Offset(center.x, center.y - grid.layoutInfo.viewportStartOffset)
+        )
         val target = rootPoint?.let { point ->
             dropTargets.values.firstOrNull { it.coordinates.isAttached && it.coordinates.boundsInRoot().contains(point) }
         }
