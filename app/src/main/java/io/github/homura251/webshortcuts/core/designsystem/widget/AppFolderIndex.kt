@@ -1,5 +1,9 @@
 package io.github.homura251.webshortcuts.core.designsystem.widget
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,19 +37,34 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.core.designsystem.rules.appSegmentShapes
 import io.github.homura251.webshortcuts.core.designsystem.theme.AppSpacing
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.ui.TagSearchInput
+import io.github.homura251.webshortcuts.ui.OrderTarget
+import io.github.homura251.webshortcuts.ui.ReorderUiState
+import io.github.homura251.webshortcuts.ui.SortActions
+import kotlinx.coroutines.isActive
 import io.github.homura251.webshortcuts.ui.components.ExpressiveAlertDialog
 import io.github.homura251.webshortcuts.ui.components.ExpressiveTextButton
 import io.github.homura251.webshortcuts.ui.components.ExpressiveTextField
@@ -62,6 +87,10 @@ internal fun AppFolderIndex(
     onManage: () -> Unit,
     onSort: () -> Unit,
     onCreate: () -> Unit,
+    inlineOrder: ReorderUiState? = null,
+    sortActions: SortActions = SortActions(),
+    onMoveFolder: (String, String?) -> Unit = { _, _ -> },
+    error: String? = null,
     listState: LazyListState = rememberLazyListState(),
 ) {
     val search = query.trim()
@@ -74,9 +103,162 @@ internal fun AppFolderIndex(
     val ungrouped = stringResource(R.string.folder_ungrouped)
     val showUngrouped = ungrouped.contains(search, ignoreCase = true)
     val resultCount = matching.size + if (showUngrouped) 1 else 0
+    val folderById = remember(folders) { folders.associateBy { it.id } }
+    val displayed = remember(matching, inlineOrder?.orderedIds) {
+        if (inlineOrder?.target != OrderTarget.FOLDERS || !inlineOrder.inline) matching
+        else inlineOrder.orderedIds.mapNotNull(folderById::get)
+    }
+    var draggedId by remember { mutableStateOf<String?>(null) }
+    var dragCenter by remember { mutableFloatStateOf(0f) }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var moved by remember { mutableStateOf(false) }
+    var hoverTargetId by remember { mutableStateOf<String?>(null) }
+    var rootDrop by remember { mutableStateOf(false) }
+    var lastOrderTarget by remember { mutableStateOf<String?>(null) }
+    var listCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var rootTargetBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val currentIds by rememberUpdatedState(displayed.map { it.id })
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentBegin by rememberUpdatedState(sortActions.beginFolderDrag)
+    val currentMove by rememberUpdatedState(sortActions.move)
+    val currentSave by rememberUpdatedState(sortActions.save)
+    val currentCancel by rememberUpdatedState(sortActions.cancel)
+    val currentMoveFolder by rememberUpdatedState(onMoveFolder)
+    val edge = with(LocalDensity.current) { 64.dp.toPx() }
+    val maxScroll = with(LocalDensity.current) { 22.dp.toPx() }
+    val haptic = LocalHapticFeedback.current
+
+    fun updateDropPreview() {
+        val source = draggedId ?: return
+        val layout = listState.layoutInfo
+        val rootPoint = listCoordinates?.takeIf { it.isAttached }?.localToRoot(
+            Offset(dragX, dragCenter - layout.viewportStartOffset)
+        )
+        val toRoot = rootPoint != null && rootTargetBounds?.contains(rootPoint) == true
+        rootDrop = toRoot
+        if (toRoot) {
+            hoverTargetId = null
+            lastOrderTarget = null
+            return
+        }
+        val target = layout.visibleItemsInfo.firstOrNull { item ->
+            val key = item.key as? String
+            key?.startsWith("folder:id:") == true &&
+                dragCenter >= item.offset && dragCenter < item.offset + item.size
+        }
+        val targetId = (target?.key as? String)?.removePrefix("folder:id:")
+        if (target == null || targetId == null || targetId == source) {
+            hoverTargetId = null
+            lastOrderTarget = null
+            return
+        }
+        val fraction = ((dragCenter - target.offset) / target.size.toFloat()).coerceIn(0f, 1f)
+        if (fraction in 0.24f..0.76f) {
+            hoverTargetId = targetId
+            lastOrderTarget = null
+            return
+        }
+        hoverTargetId = null
+        val before = fraction < 0.24f
+        val order = currentIds
+        val from = order.indexOf(source)
+        val targetIndex = order.indexOf(targetId)
+        if (from < 0 || targetIndex < 0) return
+        val key = targetId + if (before) ":before" else ":after"
+        if (lastOrderTarget == key) return
+        lastOrderTarget = key
+        val insertion = (targetIndex - (if (from < targetIndex) 1 else 0) + (if (before) 0 else 1))
+            .coerceIn(0, order.lastIndex)
+        if (insertion != from) {
+            moved = true
+            currentMove(source, insertion)
+        }
+    }
+
+    LaunchedEffect(draggedId) {
+        if (draggedId == null) return@LaunchedEffect
+        while (isActive && draggedId != null) {
+            withFrameNanos { }
+            val layout = listState.layoutInfo
+            val distance = when {
+                dragCenter < layout.viewportStartOffset + edge ->
+                    ((dragCenter - layout.viewportStartOffset - edge) / edge * maxScroll).coerceAtLeast(-maxScroll)
+                dragCenter > layout.viewportEndOffset - edge ->
+                    ((dragCenter - layout.viewportEndOffset + edge) / edge * maxScroll).coerceAtMost(maxScroll)
+                else -> 0f
+            }
+            if (distance != 0f) {
+                val consumed = listState.scrollBy(distance)
+                dragCenter += consumed
+                updateDropPreview()
+            }
+        }
+    }
+
+    val folderGestures = Modifier
+        .onGloballyPositioned { listCoordinates = it }
+        .pointerInput(listState) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (!currentEnabled) return@awaitEachGesture
+                val contentY = down.position.y + listState.layoutInfo.viewportStartOffset
+                val item = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                    contentY >= it.offset && contentY < it.offset + it.size &&
+                        (it.key as? String)?.startsWith("folder:id:") == true
+                } ?: return@awaitEachGesture
+                val source = (item.key as String).removePrefix("folder:id:")
+                val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                if (!currentEnabled || !currentBegin(currentIds.toList())) return@awaitEachGesture
+                longPress.consume()
+                draggedId = source
+                dragCenter = longPress.position.y + listState.layoutInfo.viewportStartOffset
+                dragX = longPress.position.x
+                moved = false
+                hoverTargetId = null
+                rootDrop = false
+                lastOrderTarget = null
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                val start = longPress.position
+                var released = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == longPress.id } ?: break
+                        val cancelled = change.isConsumed
+                        change.consume()
+                        if (cancelled) break
+                        if (event.changes.count { it.pressed } > 1) break
+                        if (!change.pressed) { released = true; break }
+                        val delta = change.position - change.previousPosition
+                        dragCenter += delta.y
+                        dragX = change.position.x
+                        if ((change.position - start).getDistance() >= viewConfiguration.touchSlop) moved = true
+                        updateDropPreview()
+                    }
+                } finally {
+                    val target = hoverTargetId
+                    val toRoot = rootDrop
+                    val shouldSaveOrder = moved && target == null && !toRoot
+                    draggedId = null
+                    hoverTargetId = null
+                    rootDrop = false
+                    if (released && moved) {
+                        when {
+                            toRoot -> { currentCancel(); currentMoveFolder(source, null) }
+                            target != null -> { currentCancel(); currentMoveFolder(source, target) }
+                            shouldSaveOrder -> currentSave()
+                            else -> currentCancel()
+                        }
+                    } else currentCancel()
+                }
+            }
+        }
+
     LazyColumn(
         state = listState,
-        modifier = Modifier.widthIn(max = AppSpacing.contentMaxWidth).fillMaxSize().testTag("folder_index"),
+        userScrollEnabled = draggedId == null && inlineOrder == null,
+        modifier = Modifier.widthIn(max = AppSpacing.contentMaxWidth).fillMaxSize()
+            .testTag("folder_index").then(folderGestures),
         contentPadding = PaddingValues(
             start = AppSpacing.page, end = AppSpacing.page, top = AppSpacing.micro, bottom = AppSpacing.section,
         ),
@@ -113,7 +295,9 @@ internal fun AppFolderIndex(
                 Text(
                     if (search.isEmpty()) stringResource(R.string.folder_count, matching.size)
                     else stringResource(R.string.folder_result_count, resultCount),
-                    modifier = Modifier.weight(1f).testTag("folder_count"),
+                    modifier = Modifier.weight(1f).testTag("folder_count")
+                        .onGloballyPositioned { rootTargetBounds = it.boundsInRoot() }
+                        .then(if (rootDrop) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.medium) else Modifier),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -124,6 +308,12 @@ internal fun AppFolderIndex(
                     onClick = onManage, enabled = enabled, modifier = Modifier.testTag("folder_manage"),
                     contentPadding = PaddingValues(horizontal = AppSpacing.related),
                 ) { Text(stringResource(R.string.folder_manage_short)) }
+            }
+        }
+        if (error != null) {
+            item(key = "folder:drag-error") {
+                Text(error, modifier = Modifier.testTag("folder_move_error"),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }
         if (showUngrouped) {
@@ -140,16 +330,27 @@ internal fun AppFolderIndex(
                 )
             }
         }
-        itemsIndexed(matching, key = { _, folder -> "folder:id:${folder.id}" }) { index, folder ->
+        itemsIndexed(displayed, key = { _, folder -> "folder:id:${folder.id}" }) { index, folder ->
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "folder:id:${folder.id}" }
+            val isDragged = draggedId == folder.id
+            val highlighted = hoverTargetId == folder.id
+            val rowModifier = Modifier
+                .then(if (highlighted) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.medium) else Modifier)
+                .then(if (isDragged && item != null) Modifier.zIndex(1f).graphicsLayer {
+                    translationY = dragCenter - item.offset - item.size / 2f
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                } else Modifier)
+                .testTag("folder_open_${folder.id}")
             AppFolderEntry(
                 title = if (search.isBlank()) folder.name else paths[folder.id].orEmpty(),
                 count = counts[folder.id] ?: 0,
                 childCount = children[folder.id] ?: 0,
                 index = index,
-                size = matching.size,
-                enabled = enabled,
+                size = displayed.size,
+                enabled = enabled && inlineOrder == null,
                 onOpen = { onOpen(folder.id) },
-                modifier = Modifier.testTag("folder_open_${folder.id}"),
+                modifier = rowModifier,
             )
         }
         if (search.isEmpty() && folders.isEmpty()) {

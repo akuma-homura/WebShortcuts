@@ -273,6 +273,8 @@ fun WebShortcutsApp(
                         onManage = ::manageFolders,
                         onCreate = ::createFolder,
                         onShowSorting = { sortQuery = it; showSorting = OrderTarget.FOLDERS.name },
+                        sortActions = sortActions,
+                        onMoveFolder = folderActions.moveFolder,
                     )
                 } else {
                     PullToRefreshBox(

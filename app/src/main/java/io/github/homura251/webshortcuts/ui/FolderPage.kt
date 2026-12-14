@@ -13,6 +13,7 @@ data class FolderActions(
     val delete: (String) -> Unit = {},
     val moveSelected: (String?) -> Unit = {},
     val editorFolder: (String?) -> Unit = {},
+    val moveFolder: (String, String?) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -24,6 +25,8 @@ internal fun FolderPage(
     onManage: () -> Unit,
     onShowSorting: (String) -> Unit,
     onCreate: () -> Unit = onManage,
+    sortActions: SortActions = SortActions(),
+    onMoveFolder: (String, String?) -> Unit = { _, _ -> },
 ) {
     AppFolderIndex(
         folders = orderedFolders,
@@ -37,5 +40,9 @@ internal fun FolderPage(
         onManage = onManage,
         onSort = { onShowSorting(state.folderQuery) },
         onCreate = onCreate,
+        inlineOrder = state.reorder?.takeIf { it.inline && it.target == OrderTarget.FOLDERS },
+        sortActions = sortActions,
+        onMoveFolder = onMoveFolder,
+        error = state.folderError,
     )
 }

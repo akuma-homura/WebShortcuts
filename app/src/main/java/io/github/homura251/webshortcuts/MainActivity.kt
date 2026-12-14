@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
                         nameChange = viewModel::setNewFolderName,
                         create = viewModel::createFolder, rename = viewModel::renameFolder, delete = viewModel::deleteFolder,
                         moveSelected = viewModel::moveSelectedBookmarks, editorFolder = viewModel::setEditorFolder,
+                        moveFolder = viewModel::moveFolder,
                     ),
                     tagActions = TagActions(
                         filter = viewModel::setTagFilter, toggleFilter = viewModel::toggleTagFilter,
