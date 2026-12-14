@@ -152,6 +152,7 @@ internal fun BookmarkCard(
     selectedTags: Set<String> = emptySet(),
     onTagClick: (String) -> Unit = {},
     onEditTags: () -> Unit = {},
+    onDropTag: (String) -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     selected: Boolean = false,
@@ -269,7 +270,7 @@ internal fun BookmarkCard(
             }
         }
         if (tags.isNotEmpty()) {
-            Box(Modifier.excludeFromBookmarkDrag(dragState, "${bookmark.id}:tags")) {
+            Box {
                 BookmarkTagRow(
                     tags = tags,
                     selected = selectedTags,
@@ -277,6 +278,8 @@ internal fun BookmarkCard(
                     enabled = !interactionBlocked,
                     onMoreClick = onSelect.takeIf { selectionMode },
                     onCardSurface = true,
+                    dragState = dragState,
+                    onDropTag = onDropTag,
                 )
             }
         }

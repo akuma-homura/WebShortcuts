@@ -41,6 +41,8 @@ internal class BookmarkDragState(val grid: LazyGridState) {
 
     var coordinates: LayoutCoordinates? = null
     val excludedAreas = mutableMapOf<String, LayoutCoordinates>()
+    private data class DropTarget(val coordinates: LayoutCoordinates, val drop: (String) -> Unit)
+    private val dropTargets = mutableMapOf<String, DropTarget>()
     var ids: List<String> = emptyList()
     var canStart = false
     var draft: ReorderUiState? = null
@@ -148,10 +150,23 @@ internal class BookmarkDragState(val grid: LazyGridState) {
     }
 
     fun finish() {
-        if (draggedId == null) return
+        val id = draggedId ?: return
+        val rootPoint = coordinates?.takeIf { it.isAttached }?.localToRoot(center)
+        val target = rootPoint?.let { point ->
+            dropTargets.values.firstOrNull { it.coordinates.isAttached && it.coordinates.boundsInRoot().contains(point) }
+        }
         clear()
-        actions.save()
+        if (target != null) {
+            actions.cancel()
+            target.drop(id)
+        } else actions.save()
     }
+
+    fun registerDropTarget(key: String, coordinates: LayoutCoordinates, drop: (String) -> Unit) {
+        dropTargets[key] = DropTarget(coordinates, drop)
+    }
+
+    fun unregisterDropTarget(key: String) { dropTargets.remove(key) }
 
     fun cancel() {
         if (draggedId == null) return
@@ -241,4 +256,15 @@ internal fun Modifier.excludeFromBookmarkDrag(drag: BookmarkDragState?, key: Str
     if (drag == null) return this
     DisposableEffect(drag, key) { onDispose { drag.excludedAreas.remove(key) } }
     return onGloballyPositioned { drag.excludedAreas[key] = it }
+}
+
+
+internal fun Modifier.libraryDropTarget(
+    drag: BookmarkDragState?,
+    key: String,
+    onDrop: (String) -> Unit,
+): Modifier {
+    if (drag == null) return this
+    DisposableEffect(drag, key) { onDispose { drag.unregisterDropTarget(key) } }
+    return onGloballyPositioned { drag.registerDropTarget(key, it, onDrop) }
 }

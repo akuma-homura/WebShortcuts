@@ -88,6 +88,8 @@ fun WebShortcutsApp(
     onFolderQueryChange: (String) -> Unit = {},
     onNavigateBack: () -> Unit = {},
     folderActions: FolderActions = FolderActions(),
+    onMoveBookmarkToFolder: (String, String) -> Unit = { _, _ -> },
+    onAddTagToBookmark: (String, String) -> Unit = { _, _ -> },
 ) {
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
@@ -303,6 +305,8 @@ fun WebShortcutsApp(
                             onCreateChildFolder = ::createFolder,
                             onSortFolders = { sortQuery = ""; showSorting = OrderTarget.FOLDERS.name },
                             onMoveBookmarks = ::moveBookmarks,
+                            onMoveBookmarkToFolder = onMoveBookmarkToFolder,
+                            onAddTagToBookmark = onAddTagToBookmark,
                         )
                     }
                 }

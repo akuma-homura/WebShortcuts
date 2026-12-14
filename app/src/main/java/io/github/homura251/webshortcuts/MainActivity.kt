@@ -105,6 +105,8 @@ class MainActivity : ComponentActivity() {
                         change = viewModel::setSorting, begin = viewModel::beginReorder, move = viewModel::moveReorder,
                         save = viewModel::saveReorder, cancel = viewModel::cancelReorder,
                         beginDrag = viewModel::beginBookmarkDrag),
+                    onMoveBookmarkToFolder = viewModel::moveBookmarkToFolder,
+                    onAddTagToBookmark = viewModel::addTagToBookmark,
                     folderActions = io.github.homura251.webshortcuts.ui.FolderActions(
                         nameChange = viewModel::setNewFolderName,
                         create = viewModel::createFolder, rename = viewModel::renameFolder, delete = viewModel::deleteFolder,

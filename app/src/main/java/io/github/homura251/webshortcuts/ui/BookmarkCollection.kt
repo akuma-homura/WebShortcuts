@@ -102,6 +102,8 @@ internal fun BookmarkCollection(
     onCreateChildFolder: () -> Unit = {},
     onSortFolders: () -> Unit = {},
     onMoveBookmarks: () -> Unit = {},
+    onMoveBookmarkToFolder: (String, String) -> Unit = { _, _ -> },
+    onAddTagToBookmark: (String, String) -> Unit = { _, _ -> },
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val filtered = remember(state.bookmarks, state.tags, state.query, state.tagFilter, state.sorting, state.sourceFilter, state.activeFolder, locale) {
@@ -129,7 +131,7 @@ internal fun BookmarkCollection(
         }
     }
     val displayedIds = remember(displayed) { displayed.map { it.id } }
-    val canDrag = displayed.size >= 2 && state.canNavigate
+    val canDrag = displayed.isNotEmpty() && state.canNavigate
     val gridState = rememberLazyGridState()
     val drag = rememberBookmarkDragState(gridState, displayedIds, canDrag, inlineOrder, sortActions)
     val ungrouped = state.inFolder && state.activeFolder?.id == null
@@ -183,7 +185,7 @@ internal fun BookmarkCollection(
                         childCount = childCounts[child.id] ?: 0,
                         index = index, size = children.size, enabled = state.canNavigate,
                         onOpen = { onOpenFolder(FolderRoute(child.id)) },
-                        modifier = Modifier.testTag("folder_open_${child.id}"),
+                        modifier = Modifier.testTag("folder_open_${child.id}").libraryDropTarget(drag, "folder:${child.id}") { bookmarkId -> onMoveBookmarkToFolder(bookmarkId, child.id) },
                     )
                 }
             }
@@ -476,6 +478,7 @@ internal fun BookmarkCollection(
                             tagActions.toggleFilter(id)
                         },
                         onEditTags = { tagActions.edit(bookmark) },
+                        onDropTag = { tagId -> onAddTagToBookmark(bookmark.id, tagId) },
                         onLongClick = if (state.selectionMode) ({ tagActions.select(bookmark) }) else null,
                         selectionMode = state.selectionMode,
                         selected = bookmark.id in state.selectedIds,
