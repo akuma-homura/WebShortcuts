@@ -35,9 +35,9 @@ import io.github.homura251.webshortcuts.ui.theme.WebShortcutsTheme
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.ClassRule
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -123,8 +123,13 @@ private fun ComposeContentTestRule.showLibrary(initial: HomeUiState, darkTheme: 
 }
 
 class FolderLargeTextInteractionTest {
-    private val compose = createComposeRule()
-    @get:Rule val rules: RuleChain = RuleChain.outerRule(LargeFontRule()).around(compose)
+    companion object {
+        // A previous test's asynchronous restore can overwrite the next 2.0 request.
+        // Keep the device at 200% until every per-test Compose activity has closed.
+        @JvmField @ClassRule val largeFont: TestRule = LargeFontRule()
+    }
+
+    @get:Rule val compose = createComposeRule()
 
     private fun assertLargeText(tag: String) {
         val layout = compose.onNodeWithTag(tag).fetchSemanticsNode().layoutInfo
@@ -225,7 +230,7 @@ class FolderLargeTextInteractionTest {
     }
 }
 
-/** Dialog windows supply their own density. Change the emulator before launching the test activity. */
+/** Dialog windows supply their own density. Set the system scale before the first activity launches. */
 private class LargeFontRule : TestRule {
     override fun apply(base: Statement, description: Description) = object : Statement() {
         override fun evaluate() {

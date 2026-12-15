@@ -41,7 +41,9 @@ python3 -m unittest discover -s .github/scripts/tests -v
 
 权限验证读取 Build Tools 36.0.0 的 `aapt dump permissions` 输出。Debug 与 Release 都只声明网络权限及 AndroidX 的应用内部非导出接收器权限，没有 `READ_EXTERNAL_STORAGE`、`WRITE_EXTERNAL_STORAGE`、`MANAGE_EXTERNAL_STORAGE` 或 `READ_MEDIA_*` 权限。
 
-## 安装包校验
+## 本地体验补丁安装包校验
+
+以下校验值对应体验补丁 `478a934` 的本地构建。后续设备测试规则调整会改变测试 APK；可安装的仓库签名包及最终设备结果以 PR 最新成功 CI 的产物为准。
 
 | 产物 | 字节数 | SHA-256 |
 | --- | ---: | --- |
@@ -55,7 +57,11 @@ Debug 产物为本地调试签名体验包。正式覆盖升级继续使用仓�
 
 本地容器没有 `/dev/kvm`。Android 35 x86_64 软件模拟器在 8 分钟内未能完成启动，已停止，因此本地不产生设备测试通过记录或设备截图。仓库 Android 35 CI 使用硬件加速模拟器执行设备测试，并上传交互截图和报告。测试用例覆盖文件夹嵌套、上移、顶层、取消及长按多选；真实物理设备的 IME、触感与 TalkBack 人工体验仍应按交互文档验收。
 
-基线 `8b9713a` 的 [CI #164](https://github.com/akuma-homura/WebShortcuts/actions/runs/49547277987) 已在远端通过：442/442 JVM 回归、71/71 Android 35 模拟器测试，并生成 33 张截图。体验补丁需以 PR 最新提交的构建和设备检查作为最终结果；旧头结果不能替代新头验证。
+基线 `8b9713a` 的 [CI #164](https://github.com/akuma-homura/WebShortcuts/actions/runs/49547277987) 已在远端通过：442/442 JVM 回归、71/71 Android 35 模拟器测试，并生成 33 张截图。体验补丁 `478a934` 的 [CI #165](https://github.com/akuma-homura/WebShortcuts/actions/runs/49549324985) 构建与 452/452 JVM 回归通过，远端 Lint 为 0 错误、68 条警告，比本地多出的 9 条均为在线依赖版本建议。
+
+CI #165 的设备测试为 74/75，通过的用例包括新增文件夹拖动和原地长按多选。唯一失败在 `LargeFontRule` 的准备阶段：相邻用例反复设置和恢复系统字号时，目标配置仍为 1.0，尚未进入要求 2.0 的测试主体。已将字号规则改为类级 `@ClassRule`：整组开始前等待系统达到 2.0，每个测试依然创建独立 Activity 并严格核对字号，整组结束后在 `finally` 恢复原值。三个测试主体和 2.0 验收标准保持完整。已复核 35 张设备截图，编辑首屏、标签入口、当前目录筛选及文件夹拖动反馈均符合交互定义。
+
+最终验收仍要求 PR 最新提交的完整构建、回归与 Android 35 设备检查通过；旧头结果不能替代新头验证。
 
 ## 撤销范围
 
