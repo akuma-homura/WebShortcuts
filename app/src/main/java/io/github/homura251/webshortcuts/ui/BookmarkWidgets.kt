@@ -152,7 +152,7 @@ internal fun BookmarkCard(
     selectedTags: Set<String> = emptySet(),
     onTagClick: (String) -> Unit = {},
     onEditTags: () -> Unit = {},
-    onDropTag: (String) -> Unit = {},
+    onDropTag: (String, String) -> Unit = { _, _ -> },
     onLongClick: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     selected: Boolean = false,
@@ -272,6 +272,7 @@ internal fun BookmarkCard(
         if (tags.isNotEmpty()) {
             Box {
                 BookmarkTagRow(
+                    hostId = bookmark.id,
                     tags = tags,
                     selected = selectedTags,
                     onClick = { if (selectionMode) onSelect() else onTagClick(it) },

@@ -20,6 +20,7 @@ import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.FolderSortField
 import io.github.homura251.webshortcuts.data.TagSortField
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
+import io.github.homura251.webshortcuts.data.LibraryUndo
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
 import io.github.homura251.webshortcuts.data.OrderConflictException
 import io.github.homura251.webshortcuts.ui.OrderTarget
@@ -40,12 +41,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
+
+data class OrganizationMessage(val text: String, val token: Long)
+
+private data class PendingOrganizationUndo(val token: Long, val epoch: Long, val change: LibraryUndo)
 
 /** Owns editor lifetime and guards late network results against URL/mode/editor changes. */
 class MainViewModel(application: Application, private val savedState: SavedStateHandle) :
@@ -57,6 +63,10 @@ class MainViewModel(application: Application, private val savedState: SavedState
     val state = mutableState.asStateFlow()
     private val messageChannel = Channel<String>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
+    private val organizationMessage = MutableStateFlow<OrganizationMessage?>(null)
+    val organizationMessages = organizationMessage.filterNotNull()
+    private var undoSequence = 0L
+    private var pendingOrganizationUndo: PendingOrganizationUndo? = null
 
     private var original: BookmarkItem? = null
     private var autoImage: IconFetchResult? = null
@@ -328,7 +338,16 @@ class MainViewModel(application: Application, private val savedState: SavedState
         if (draft.saving) return
         val from = draft.orderedIds.indexOf(id)
         if (from < 0 || toIndex !in draft.orderedIds.indices || from == toIndex) return
-        publishReorder(draft.copy(orderedIds = draft.orderedIds.toMutableList().apply { add(toIndex, removeAt(from)) }, error = null))
+        val moved = draft.orderedIds.toMutableList().apply { add(toIndex, removeAt(from)) }
+        val ordered = if (draft.target == OrderTarget.FOLDERS) {
+            val folders = repository.library.value.folders.associateBy { it.id }
+            val source = folders[id] ?: return
+            val siblings = moved.filter { folders[it]?.parentId == source.parentId }.iterator()
+            // A search can interleave multiple branches. Reordering siblings must not move
+            // other branches past their hidden children in the persisted global order.
+            draft.orderedIds.map { if (folders[it]?.parentId == source.parentId) siblings.next() else it }
+        } else moved
+        publishReorder(draft.copy(orderedIds = ordered, error = null))
     }
 
     fun cancelReorder() {
@@ -592,16 +611,21 @@ class MainViewModel(application: Application, private val savedState: SavedState
     fun renameTag(id: String, name: String) = mutateCatalog { repository.renameTag(id, name) }
     fun deleteTag(id: String) = mutateCatalog { repository.deleteTag(id) }
 
-    private fun mutateCatalog(onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
+    private fun mutateCatalog(onSuccess: () -> Unit = {}, announce: Boolean = true, block: suspend (Long) -> Unit) {
         val epoch = container.transferGate.epoch
         if (transferBlocked() || mutableState.value.tagSaving) return
         mutableState.update { it.copy(tagSaving = true, tagError = null) }
         viewModelScope.launch {
             try {
-                container.mutationMutex.withLock { container.transferGate.requireWritable(epoch); block() }
+                container.mutationMutex.withLock { container.transferGate.requireWritable(epoch); block(epoch) }
                 onSuccess()
-                notify("标签已保存")
-            } catch (error: Exception) { rethrowCancellation(error); mutableState.update { it.copy(tagError = error.message ?: "标签保存失败，请重试") } }
+                if (announce) notify("标签已保存")
+            } catch (error: Exception) {
+                rethrowCancellation(error)
+                val message = error.message?.take(160) ?: "标签保存失败，请重试"
+                mutableState.update { it.copy(tagError = message) }
+                notify(message)
+            }
             finally { mutableState.update { it.copy(tagSaving = false) } }
         }
     }
@@ -638,46 +662,112 @@ class MainViewModel(application: Application, private val savedState: SavedState
         notify("已删除文件夹，其中的收藏已移至未归档")
     }
 
-    fun moveFolder(id: String, parentId: String?) = mutateFolder {
-        repository.moveFolder(id, parentId)
-        notify("文件夹已移动")
+    fun moveFolder(id: String, parentId: String?) = mutateFolder { epoch ->
+        repository.moveFolder(id, parentId)?.let { offerOrganizationUndo(it, "文件夹已移动", epoch) }
     }
 
-    fun moveBookmarkToFolder(id: String, folderId: String?) = mutateFolder {
-        repository.moveBookmarks(setOf(id), folderId)
-        notify("收藏已移动")
+    fun moveBookmarkToFolder(id: String, folderId: String?) = mutateFolder { epoch ->
+        repository.moveBookmarksWithUndo(setOf(id), folderId)?.let { offerOrganizationUndo(it, "收藏已移动", epoch) }
     }
 
-    fun addTagToBookmark(bookmarkId: String, tagId: String) = mutateCatalog {
-        repository.applyTags(setOf(bookmarkId), TagChanges(addIds = setOf(tagId)))
+    fun addTagToBookmark(bookmarkId: String, tagId: String) {
+        if (!mutableState.value.canNavigate) return
+        mutateCatalog(announce = false) { epoch ->
+            repository.addTagWithUndo(bookmarkId, tagId)?.let { offerOrganizationUndo(it, "已添加标签", epoch) }
+        }
+    }
+
+    fun createFolderWithBookmark(name: String, parentId: String?, bookmarkId: String) {
+        if (name.isBlank()) return
+        mutateFolder { epoch ->
+            val undo = repository.createFolderAndMoveBookmarks(name, parentId, setOf(bookmarkId))
+            val snapshot = repository.library.value
+            savedState["folders.input"] = ""
+            mutableState.update { home ->
+                home.copy(folders = snapshot.folders, bookmarks = snapshot.bookmarks,
+                    newFolderName = "")
+            }
+            persistLibraryUi()
+            offerOrganizationUndo(undo, "已创建文件夹并移入收藏", epoch)
+        }
     }
 
     fun moveSelectedBookmarks(folderId: String?) {
         val home = mutableState.value
         if (!home.selectionMode || home.selectedIds.isEmpty() || home.folderIndex) return
         val scope = BookmarkScope(home.query, home.tagFilter, home.sourceFilter, home.activeFolder)
-        mutateFolder(moving = true) {
+        mutateFolder(moving = true) { epoch ->
             val current = repository.librarySnapshot()
             check(scope.idsIn(current).toSet().containsAll(home.selectedIds)) { "所选收藏已变化，请重新选择" }
-            val count = repository.moveBookmarks(home.selectedIds, folderId)
+            val change = repository.moveBookmarksWithUndo(home.selectedIds, folderId)
             mutableState.update { it.copy(selectionMode = false, selectedIds = emptySet()) }
             persistLibraryUi()
-            notify("已移动 $count 条收藏")
+            change?.let { offerOrganizationUndo(it, "已移动 ${it.count} 条收藏", epoch) }
         }
     }
 
-    private fun mutateFolder(moving: Boolean = false, block: suspend () -> Unit) {
+    private fun offerOrganizationUndo(change: LibraryUndo, message: String, epoch: Long) {
+        val token = ++undoSequence
+        pendingOrganizationUndo = PendingOrganizationUndo(token, epoch, change)
+        organizationMessage.value = OrganizationMessage(message, token)
+    }
+
+    fun dismissOrganizationMessage(token: Long) {
+        if (organizationMessage.value?.token == token) organizationMessage.value = null
+        if (pendingOrganizationUndo?.token == token) pendingOrganizationUndo = null
+    }
+
+    fun undoOrganization(token: Long) {
+        val pending = pendingOrganizationUndo?.takeIf { it.token == token } ?: return
+        if (organizationMessage.value?.token == token) organizationMessage.value = null
+        if (pending.epoch != container.transferGate.epoch) {
+            pendingOrganizationUndo = null
+            notify("导入已改变收藏，已保留当前数据")
+            return
+        }
+        val home = mutableState.value
+        if (home.loading || home.error != null || home.folderSaving || home.tagSaving || home.transferBusy ||
+            home.importingLocal || home.editor != null || home.tagEditor != null || home.reorder != null) {
+            organizationMessage.value = OrganizationMessage("当前操作完成后可撤销", token)
+            return
+        }
+        mutableState.update { it.copy(folderSaving = true, folderError = null) }
+        viewModelScope.launch {
+            try {
+                val restored = container.mutationMutex.withLock {
+                    container.transferGate.requireWritable(pending.epoch)
+                    repository.undo(pending.change)
+                }
+                if (pendingOrganizationUndo?.token == token) pendingOrganizationUndo = null
+                notify(if (restored) "已撤销整理" else "收藏或文件夹已变化，未覆盖后续修改")
+            } catch (error: Exception) {
+                rethrowCancellation(error)
+                if (pending.epoch == container.transferGate.epoch) {
+                    organizationMessage.value = OrganizationMessage("撤销失败，请重试", token)
+                } else {
+                    pendingOrganizationUndo = null
+                    notify("导入已改变收藏，已保留当前数据")
+                }
+            } finally {
+                mutableState.update { it.copy(folderSaving = false) }
+            }
+        }
+    }
+
+    private fun mutateFolder(moving: Boolean = false, block: suspend (Long) -> Unit) {
         val home = mutableState.value
         val epoch = container.transferGate.epoch
-        if (home.loading || home.error != null || home.tagSaving || home.importingLocal || home.editor != null ||
+        if (home.loading || home.error != null || home.tagSaving || home.importingLocal || home.editor != null || home.reorder != null ||
             home.tagEditor != null || home.selectionMode != moving || transferBlocked()) return
         mutableState.update { it.copy(folderSaving = true, folderError = null) }
         viewModelScope.launch {
             try {
-                container.mutationMutex.withLock { container.transferGate.requireWritable(epoch); block() }
+                container.mutationMutex.withLock { container.transferGate.requireWritable(epoch); block(epoch) }
             } catch (error: Exception) {
                 rethrowCancellation(error)
-                mutableState.update { it.copy(folderError = error.message?.take(160) ?: "文件夹保存失败，请重试") }
+                val message = error.message?.take(160) ?: "文件夹保存失败，请重试"
+                mutableState.update { it.copy(folderError = message) }
+                notify(message)
             } finally { mutableState.update { it.copy(folderSaving = false) } }
         }
     }
@@ -820,6 +910,15 @@ class MainViewModel(application: Application, private val savedState: SavedState
         if (!FolderRoute(folderId).existsIn(library.folders) || folderId == editor.folderId) return
         val changed = folderId != library.bookmarks.firstOrNull { it.id == editor.id }?.folderId
         changeEditor { it.copy(folderId = folderId, folderChanged = changed, dirty = true) }
+    }
+
+    fun toggleBookmarkEditorTag(tagId: String) {
+        val editor = mutableState.value.editor ?: return
+        if (editor.saving || editor.importingFile || transferBlocked()) return
+        if (repository.library.value.tags.none { it.id == tagId }) return
+        changeEditor { draft ->
+            draft.copy(tagIds = if (tagId in draft.tagIds) draft.tagIds - tagId else draft.tagIds + tagId, dirty = true)
+        }
     }
 
     // Keep unrelated edits from undoing a concurrent move. Discard a deleted destination.

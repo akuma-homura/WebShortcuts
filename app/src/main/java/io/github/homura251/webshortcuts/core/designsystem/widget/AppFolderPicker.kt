@@ -32,6 +32,7 @@ import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibraryFolders
+import io.github.homura251.webshortcuts.ui.FolderDestinations
 import io.github.homura251.webshortcuts.ui.TagSearchInput
 import io.github.homura251.webshortcuts.ui.components.ConnectedActionItem
 import io.github.homura251.webshortcuts.ui.components.ConnectedChoiceItem
@@ -90,6 +91,7 @@ internal fun AppFolderPicker(
     onManage: (() -> Unit)? = null,
     busy: Boolean = false,
     mixedSelection: Boolean = false,
+    movingFolderId: String? = null,
 ) {
     // Keep IME composition intact and never turn a clipped draft into a valid name.
     var query by rememberSaveable(stateSaver = Saver<String, String>(
@@ -98,10 +100,24 @@ internal fun AppFolderPicker(
     var composing by remember { mutableStateOf(false) }
     val availableHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val paths = remember(folders) { LibraryFolders.displayPaths(folders) }
-    val matching = remember(folders, paths, query) {
-        LibraryFolders.matchingIds(folders, query).let { ids -> folders.filter { it.id in ids } }
+    // Use the drag rules on the full tree, even when search hides a conflicting sibling.
+    val moveOptions = remember(folders, movingFolderId) {
+        movingFolderId?.let { id ->
+            folders.firstOrNull { it.id == id }?.let { FolderDestinations(folders, it) }
+        }
+    }
+    val matching = remember(folders, query, moveOptions) {
+        val ids = LibraryFolders.matchingIds(folders, query)
+        val excluded = moveOptions?.forbidden.orEmpty()
+        folders.filter { it.id in ids && it.id !in excluded }
     }
     val selectedId = (selected as? FolderDestination.Existing)?.id
+    fun unavailableReason(parentId: String?): Int? = when {
+        moveOptions == null -> null
+        parentId == moveOptions.source.parentId -> R.string.folder_move_current
+        moveOptions.hasNameConflict(parentId) -> R.string.folder_move_conflict
+        else -> null
+    }
     val staged = (selected as? FolderDestination.New)?.takeIf { allowCreate && it.name.contains(query.trim(), true) }
     val rootNames = remember(folders) { folders.filter { it.parentId == null }.mapTo(hashSetOf()) { LibraryFolders.key(it.name) } }
     val candidate = if (allowCreate && query.isNotBlank()) runCatching { LibraryFolders.name(query) }.getOrNull() else null
@@ -153,17 +169,26 @@ internal fun AppFolderPicker(
             if (query.isBlank()) {
                 item {
                     val count = clearCount ?: ungroupedCount
+                    val reason = unavailableReason(null)
                     ConnectedChoiceItem(
                         index = 0, count = 1,
-                        title = clearLabel ?: stringResource(if (allowCreate) R.string.folder_clear else R.string.folder_ungrouped),
-                        supporting = count?.let { stringResource(R.string.tag_bookmark_count, it) },
-                        selected = selected == null && !mixedSelection, enabled = !busy,
+                        title = clearLabel ?: stringResource(when {
+                            movingFolderId != null -> R.string.folder_move_top
+                            allowCreate -> R.string.folder_clear
+                            else -> R.string.folder_ungrouped
+                        }),
+                        supporting = reason?.let { stringResource(it) } ?: count?.let { stringResource(R.string.tag_bookmark_count, it) },
+                        selected = selected == null && !mixedSelection, enabled = !busy && reason == null,
                         onClick = { onSelect(null) }, modifier = Modifier.testTag("folder_clear"),
                     )
                 }
                 item {
                     Text(
-                        stringResource(if (allowCreate) R.string.folder_import_hint else R.string.folder_assignment_hint),
+                        stringResource(when {
+                            movingFolderId != null -> R.string.folder_move_hint
+                            allowCreate -> R.string.folder_import_hint
+                            else -> R.string.folder_assignment_hint
+                        }),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = AppSpacing.related),
                     )
@@ -185,10 +210,11 @@ internal fun AppFolderPicker(
                 )
             }
             itemsIndexed(matching, key = { _, folder -> folder.id }) { index, folder ->
+                val reason = unavailableReason(folder.id)
                 ConnectedChoiceItem(
                     index = index, count = matching.size, title = paths[folder.id].orEmpty(),
-                    supporting = counts[folder.id]?.let { stringResource(R.string.tag_bookmark_count, it) },
-                    icon = AppSymbols.Folder, selected = folder.id == selectedId, enabled = !busy,
+                    supporting = reason?.let { stringResource(it) } ?: counts[folder.id]?.let { stringResource(R.string.tag_bookmark_count, it) },
+                    icon = AppSymbols.Folder, selected = folder.id == selectedId, enabled = !busy && reason == null,
                     onClick = { onSelect(FolderDestination.Existing(folder.id)) },
                     modifier = Modifier.testTag("folder_select_${folder.id}"),
                 )

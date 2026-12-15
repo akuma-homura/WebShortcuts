@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +33,7 @@ import io.github.homura251.webshortcuts.transfer.TransferViewModel
 import io.github.homura251.webshortcuts.ui.theme.WebShortcutsTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -66,6 +69,19 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         viewModel.messages.collect { snackbar.showSnackbar(it) }
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        viewModel.organizationMessages.collectLatest { message ->
+                            snackbar.currentSnackbarData?.dismiss()
+                            val result = snackbar.showSnackbar(
+                                message.text, actionLabel = getString(R.string.touch_undo),
+                                withDismissAction = true, duration = SnackbarDuration.Long,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) viewModel.undoOrganization(message.token)
+                            else viewModel.dismissOrganizationMessage(message.token)
+                        }
                     }
                 }
                 LaunchedEffect(transfer.phase, transfer.export?.token) {
@@ -104,9 +120,12 @@ class MainActivity : ComponentActivity() {
                     sortActions = io.github.homura251.webshortcuts.ui.SortActions(
                         change = viewModel::setSorting, begin = viewModel::beginReorder, move = viewModel::moveReorder,
                         save = viewModel::saveReorder, cancel = viewModel::cancelReorder,
-                        beginDrag = viewModel::beginBookmarkDrag),
+                        beginDrag = viewModel::beginBookmarkDrag,
+                        beginFolderDrag = viewModel::beginFolderDrag),
                     onMoveBookmarkToFolder = viewModel::moveBookmarkToFolder,
                     onAddTagToBookmark = viewModel::addTagToBookmark,
+                    onToggleEditorTag = viewModel::toggleBookmarkEditorTag,
+                    onCreateFolderWithBookmark = viewModel::createFolderWithBookmark,
                     folderActions = io.github.homura251.webshortcuts.ui.FolderActions(
                         nameChange = viewModel::setNewFolderName,
                         create = viewModel::createFolder, rename = viewModel::renameFolder, delete = viewModel::deleteFolder,

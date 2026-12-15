@@ -1,90 +1,59 @@
 package io.github.homura251.webshortcuts.ui
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.ui.theme.AppSpacing
-import kotlinx.coroutines.isActive
 
-/** Owns the gesture at grid level so moving or recycling a card cannot drop it. */
-@Stable
-internal class BookmarkDragState(val grid: LazyGridState) {
-    var draggedId by mutableStateOf<String?>(null)
-        private set
-    var center by mutableStateOf(Offset.Zero)
-        private set
-
-    var coordinates: LayoutCoordinates? = null
+internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragState(grid) {
     val excludedAreas = mutableMapOf<String, LayoutCoordinates>()
-    private data class DropTarget(val coordinates: LayoutCoordinates, val drop: (String) -> Unit, val priority: Int)
+    private data class DropTarget(val bounds: LayoutCoordinates, val drop: (String) -> Unit, val hostId: String?)
     private val dropTargets = mutableMapOf<String, DropTarget>()
-    var ids: List<String> = emptyList()
-    var canStart = false
-    var draft: ReorderUiState? = null
-    var actions = SortActions()
-    var haptic: () -> Unit = {}
+    var hoveredKey by mutableStateOf<String?>(null)
+        private set
+    var quickBar: LayoutCoordinates? = null
+    var quickRow: LayoutCoordinates? = null
+    var reverseQuickScroll = false
+    var quickScroll: LazyListState? = null
+    var select: (String) -> Unit = {}
     var horizontalContentPadding = 0f
     private var pendingOrder: List<String>? = null
-    private var distance = Offset.Zero
-    private var touchSlop = 0f
-    private var moved = false
+    private var grabOffset = Offset.Zero
 
-    fun itemAt(point: Offset): LazyGridItemInfo? {
-        val rootPoint = coordinates?.takeIf { it.isAttached }?.localToRoot(point) ?: return null
-        if (excludedAreas.values.any { it.isAttached && it.boundsInRoot().contains(rootPoint) }) return null
-        val x = point.x - horizontalContentPadding
-        val y = point.y + grid.layoutInfo.viewportStartOffset
+    // Only lazy-grid item offsets exclude the leading padding. All other hit tests use the
+    // actual finger in root space, independent of where in the card the user picked it up.
+    private fun gridPoint(point: Offset) =
+        Offset(point.x - horizontalContentPadding, point.y + grid.layoutInfo.viewportStartOffset)
+
+    override fun sourceAt(point: Offset): String? {
+        val root = rootPoint(point) ?: return null
+        if (excludedAreas.values.any { it.isAttached && it.boundsInRoot().contains(root) }) return null
+        val (x, y) = gridPoint(point)
         return grid.layoutInfo.visibleItemsInfo.firstOrNull {
             it.key in ids && x >= it.offset.x && x < it.offset.x + it.size.width &&
                 y >= it.offset.y && y < it.offset.y + it.size.height
-        }
+        }?.key as? String
     }
 
-    fun start(point: Offset, slop: Float): Boolean {
-        if (!canStart) return false
-        val item = itemAt(point) ?: return false
-        if (!actions.beginDrag(ids.toList())) return false
-        draggedId = item.key as String
-        center = item.center()
-        touchSlop = slop
-        distance = Offset.Zero
-        moved = false
-        pendingOrder = null
-        haptic()
-        return true
-    }
-
-    fun dragBy(delta: Offset) {
-        if (draggedId == null) return
-        center += delta
-        distance += delta
-        if (distance.getDistance() >= touchSlop) moved = true
-        if (moved) moveAtPointer()
+    override fun begin(id: String, point: Offset): Boolean {
+        val item = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return false
+        grabOffset = item.center() - gridPoint(point)
+        return actions.beginDrag(ids)
     }
 
     private fun layoutReady(): Boolean {
@@ -96,27 +65,44 @@ internal class BookmarkDragState(val grid: LazyGridState) {
         return true
     }
 
-    private fun moveAtPointer() {
-        val id = draggedId ?: return
-        if (draft?.inline != true || draft?.saving == true || !layoutReady()) return
+    private fun dropKey(): String? {
+        val root = rootPoint() ?: return null
+        val onBar = quickBar?.takeIf { it.isAttached }?.boundsInRoot()?.contains(root) == true
+        return dropTargets.entries.firstOrNull { (_, target) ->
+            (!onBar || target.hostId == null) && target.hostId != draggedId &&
+                target.bounds.isAttached && target.bounds.boundsInRoot().contains(root)
+        }?.key
+    }
+
+    private fun reorderTarget(): LazyGridItemInfo? {
+        val root = rootPoint() ?: return null
+        if (quickBar?.takeIf { it.isAttached }?.boundsInRoot()?.contains(root) == true) return null
         val layout = grid.layoutInfo
-        // Grid indices include search/filter/status rows. Resolve both positions by stable IDs.
+        val point = gridPoint(pointer)
+        if (point.x < 0 || point.x >= layout.viewportSize.width - 2 * horizontalContentPadding) return null
+        // Reject the header, toolbar and empty area after the last card. The gaps between
+        // cards and the unoccupied half of an odd final row still have a nearest slot.
         val visible = layout.visibleItemsInfo.filter { it.key in ids }
-        if (visible.isEmpty()) return
-        val top = maxOf(layout.viewportStartOffset, visible.minOf { it.offset.y })
-        val bottom = minOf(layout.viewportEndOffset, visible.maxOf { it.offset.y + it.size.height })
-        if (bottom <= top) return
-        val point = Offset(center.x, center.y.coerceIn(top + 0.5f, bottom - 0.5f))
-        // Pick the row before the column: the empty half of an odd final row still means "last".
+        if (visible.isEmpty()) return null
+        val top = visible.minOf { it.offset.y }
+        val bottom = visible.maxOf { it.offset.y + it.size.height }
+        if (point.y < top || point.y >= bottom + layout.mainAxisItemSpacing) return null
         val row = visible.groupBy { it.offset.y }.values.minByOrNull { items ->
             val rowTop = items.first().offset.y.toFloat()
             val rowBottom = items.maxOf { it.offset.y + it.size.height }.toFloat()
             kotlin.math.abs(point.y - point.y.coerceIn(rowTop, rowBottom))
-        } ?: return
-        val target = row.minByOrNull { item ->
-            val dx = point.x - point.x.coerceIn(item.offset.x.toFloat(), (item.offset.x + item.size.width).toFloat())
-            kotlin.math.abs(dx)
-        } ?: return
+        } ?: return null
+        return row.minByOrNull { item ->
+            val left = item.offset.x.toFloat()
+            kotlin.math.abs(point.x - point.x.coerceIn(left, left + item.size.width))
+        }
+    }
+
+    override fun preview() {
+        val id = draggedId ?: return
+        hoveredKey = dropKey()
+        if (hoveredKey != null || !layoutReady()) return
+        val target = reorderTarget() ?: return
         if (target.key == id) return
         val from = ids.indexOf(id)
         val to = ids.indexOf(target.key)
@@ -127,70 +113,59 @@ internal class BookmarkDragState(val grid: LazyGridState) {
         actions.move(id, to)
     }
 
-    suspend fun scrollAtEdge(edge: Float, maxDistance: Float) {
-        if (!moved || draft?.inline != true || draft?.saving == true || !layoutReady()) return
-        val layout = grid.layoutInfo
-        val scroll = when {
-            center.y < layout.viewportStartOffset + edge ->
-                ((center.y - layout.viewportStartOffset - edge) / edge).coerceIn(-1f, 0f)
-            center.y > layout.viewportEndOffset - edge ->
-                ((center.y - layout.viewportEndOffset + edge) / edge).coerceIn(0f, 1f)
-            else -> 0f
-        }
-        if (scroll != 0f) {
-            grid.scrollBy(scroll * maxDistance)
-            moveAtPointer()
-        }
+    override fun scrollStart(): Float {
+        val top = coordinates?.takeIf { it.isAttached }?.boundsInRoot()?.top ?: return 0f
+        val bar = quickBar?.takeIf { it.isAttached }?.boundsInRoot() ?: return 0f
+        // Start the upward scroll zone immediately below a pinned row of drop targets.
+        return if (bar.top <= top + 1f) (bar.bottom - top).coerceAtLeast(0f) else 0f
+    }
+
+    override suspend fun scrollTargets(edge: Float, distance: Float): Boolean {
+        if (!layoutReady()) return true
+        val root = rootPoint() ?: return true
+        val bar = quickBar?.takeIf { it.isAttached }?.boundsInRoot() ?: return false
+        if (!bar.contains(root)) return false
+        val row = quickRow?.takeIf { it.isAttached }?.boundsInRoot() ?: return true
+        val scroll = quickScroll ?: return true
+        if (!row.contains(root)) return true
+        val x = if (reverseQuickScroll) row.right - root.x else root.x - row.left
+        val delta = edgeScrollFraction(x, row.width, edge / 2f) * distance
+        if (delta != 0f && scroll.scrollBy(delta) != 0f) hoveredKey = dropKey()
+        return true
     }
 
     fun translation(id: String): Offset {
         if (draggedId != id) return Offset.Zero
         val item = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return Offset.Zero
-        return center - item.center()
+        return gridPoint(pointer) + grabOffset - item.center()
     }
 
-    fun finish() {
-        val id = draggedId ?: return
-        // Lazy-grid item offsets exclude the leading content padding. Convert back to the
-        // actual grid-local point before comparing against DropTarget bounds in root space.
-        val rootPoint = coordinates?.takeIf { it.isAttached }?.localToRoot(
-            Offset(center.x + horizontalContentPadding, center.y - grid.layoutInfo.viewportStartOffset)
-        )
-        val target = rootPoint?.let { point ->
-            dropTargets.entries.mapNotNull { (key, candidate) ->
-                if (!candidate.coordinates.isAttached) null
-                else candidate.coordinates.boundsInRoot().takeIf { it.contains(point) }?.let { bounds ->
-                    Triple(key, candidate, bounds.width * bounds.height)
-                }
-            }.minWithOrNull(
-                compareByDescending<Triple<String, DropTarget, Float>> { it.second.priority }
-                    .thenBy { it.third }
-                    .thenBy { it.first }
-            )?.second
-        }
-        clear()
-        if (target != null) {
+    override fun release(id: String) {
+        if (!moved) {
             actions.cancel()
-            target.drop(id)
-        } else actions.save()
+            if (sourceAt(pointer) == id) select(id)
+            return
+        }
+        val target = dropTargets[dropKey()]
+        when {
+            target != null -> {
+                actions.cancel()
+                target.drop(id)
+            }
+            reorderTarget() != null && (pendingOrder ?: ids) != initialOrder -> actions.save()
+            else -> actions.cancel()
+        }
     }
 
-    fun registerDropTarget(key: String, coordinates: LayoutCoordinates, drop: (String) -> Unit, priority: Int = 0) {
-        dropTargets[key] = DropTarget(coordinates, drop, priority)
+    fun registerDropTarget(key: String, bounds: LayoutCoordinates, hostId: String?, drop: (String) -> Unit) {
+        dropTargets[key] = DropTarget(bounds, drop, hostId)
     }
 
     fun unregisterDropTarget(key: String) { dropTargets.remove(key) }
 
-    fun cancel() {
-        if (draggedId == null) return
-        clear()
-        actions.cancel()
-    }
-
-    fun clear() {
-        draggedId = null
+    override fun reset() {
         pendingOrder = null
-        moved = false
+        hoveredKey = null
     }
 
     private fun LazyGridItemInfo.center() = Offset(offset.x + size.width / 2f, offset.y + size.height / 2f)
@@ -203,65 +178,17 @@ internal fun rememberBookmarkDragState(
     canStart: Boolean,
     draft: ReorderUiState?,
     actions: SortActions,
+    onSelect: (String) -> Unit,
 ): BookmarkDragState {
     val drag = remember(grid) { BookmarkDragState(grid) }
-    val haptic = LocalHapticFeedback.current
-    val edge = with(LocalDensity.current) { 56.dp.toPx() }
-    val speed = with(LocalDensity.current) { 900.dp.toPx() }
-    val sidePadding = with(LocalDensity.current) { AppSpacing.page.toPx() }
+    val sidePadding = with(LocalDensity.current) { AppSpacing.page.roundToPx().toFloat() }
     SideEffect {
-        drag.ids = ids
-        drag.canStart = canStart
-        drag.draft = draft
-        drag.actions = actions
         drag.horizontalContentPadding = sidePadding
-        drag.haptic = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+        drag.select = onSelect
     }
-    LaunchedEffect(draft?.inline, draft?.saving) {
-        if (draft?.inline != true || draft.saving) drag.clear()
-    }
-    LaunchedEffect(drag.draggedId) {
-        if (drag.draggedId == null) return@LaunchedEffect
-        grid.stopScroll()
-        var lastFrame = withFrameNanos { it }
-        while (isActive && drag.draggedId != null) {
-            val frame = withFrameNanos { it }
-            val seconds = ((frame - lastFrame) / 1_000_000_000f).coerceIn(0f, 0.032f)
-            lastFrame = frame
-            drag.scrollAtEdge(edge, speed * seconds)
-        }
-    }
-    DisposableEffect(drag) { onDispose { drag.cancel() } }
+    BindLibraryDrag(drag, ids, canStart, draft, actions)
     return drag
 }
-
-internal fun Modifier.bookmarkDragGestures(drag: BookmarkDragState): Modifier =
-    onGloballyPositioned { drag.coordinates = it }.pointerInput(drag) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (!drag.canStart || drag.itemAt(down.position) == null) return@awaitEachGesture
-            // A normal swipe is left to the grid; only a stationary long press claims the gesture.
-            val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-            if (!drag.start(longPress.position, viewConfiguration.touchSlop)) return@awaitEachGesture
-            var released = false
-            try {
-                while (true) {
-                    // Consume before card buttons see this event, including an up with no movement.
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == longPress.id } ?: break
-                    // Compose synthesizes a consumed up for ACTION_CANCEL; it must discard the draft.
-                    val cancelled = change.isConsumed
-                    change.consume()
-                    if (cancelled) break
-                    if (event.changes.count { it.pressed } > 1) break
-                    if (!change.pressed) { released = true; break }
-                    drag.dragBy(change.position - change.previousPosition)
-                }
-            } finally {
-                if (released) drag.finish() else drag.cancel()
-            }
-        }
-    }
 
 /** Menus and tag chips keep their own gestures, including their full touch targets. */
 @Composable
@@ -271,15 +198,17 @@ internal fun Modifier.excludeFromBookmarkDrag(drag: BookmarkDragState?, key: Str
     return onGloballyPositioned { drag.excludedAreas[key] = it }
 }
 
-
 @Composable
 internal fun Modifier.libraryDropTarget(
     drag: BookmarkDragState?,
     key: String,
-    priority: Int = 0,
+    hostId: String? = null,
     onDrop: (String) -> Unit,
 ): Modifier {
-    if (drag == null) return this
+    if (drag == null || (hostId != null && hostId == drag.draggedId)) return this
+    val currentDrop by rememberUpdatedState(onDrop)
     DisposableEffect(drag, key) { onDispose { drag.unregisterDropTarget(key) } }
-    return onGloballyPositioned { drag.registerDropTarget(key, it, onDrop, priority) }
+    return onGloballyPositioned { coordinates ->
+        drag.registerDropTarget(key, coordinates, hostId) { currentDrop(it) }
+    }
 }

@@ -10,13 +10,15 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -68,6 +70,7 @@ internal fun AppearanceSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppearanceContent(
     preferences: AppearancePreferences,
@@ -96,9 +99,11 @@ internal fun AppearanceContent(
         )
         TonalCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(AppSpacing.content)) {
             SectionHeader(stringResource(R.string.palette_title))
-            Row(
+            // Let the actual label widths determine where to wrap on compact screens.
+            FlowRow(
                 Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.micro),
             ) {
                 ThemePalette.entries.forEach { palette ->
                     val colors = palette.colorScheme(dark)
@@ -116,7 +121,7 @@ internal fun AppearanceContent(
                     val swatchShape = RoundedCornerShape(swatchCorner)
                     Column(
                         Modifier
-                            .weight(1f)
+                            .widthIn(min = AppSpacing.minimumTouchTarget)
                             .clip(MaterialTheme.shapes.medium)
                             .selectable(
                                 selected = selected,
@@ -150,7 +155,7 @@ internal fun AppearanceContent(
                         }
                         Text(
                             stringResource(palette.label),
-                            style = if (selected) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )

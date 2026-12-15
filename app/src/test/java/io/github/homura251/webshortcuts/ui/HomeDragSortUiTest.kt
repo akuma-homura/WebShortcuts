@@ -114,15 +114,104 @@ class HomeDragSortUiTest {
         assertTrue(fixture.opened.isEmpty())
     }
 
-    @Test fun holdingWithoutMovingNeitherChangesTheOrderNorOpensTheWebsite() {
+    @Test fun holdingWithoutMovingSelectsWithoutChangingTheOrderOrOpeningTheWebsite() {
         val fixture = show(sorting = LibrarySortPreferences())
         hold("site-2")
         release()
         assertEquals(listOf("site-0", "site-1", "site-2"), fixture.ids)
         assertEquals(BookmarkSortField.CREATED_AT, fixture.home.sorting.bookmarks)
+        assertEquals(listOf("site-2"), fixture.selected)
         assertEquals(0, fixture.commits)
         assertNull(fixture.home.reorder)
         assertTrue(fixture.opened.isEmpty())
+    }
+
+    @Test fun offCenterPickUpUsesTheFingerForTheDropAndDiscardsAnyOrderChange() {
+        val fixture = show(count = 1, tags = listOf(BookmarkTag("tag", "Label")))
+        val target = compose.onNodeWithTag("quick_drop_tag_tag").fetchSemanticsNode().boundsInRoot.center
+        val card = compose.onNodeWithTag("bookmark_card_site-0").fetchSemanticsNode().boundsInRoot
+        holdAt(Offset(card.left + card.width * 0.12f, card.center.y))
+        moveTo(target)
+        release()
+        assertEquals(listOf("site-0" to "tag"), fixture.addedTags)
+        assertTrue(fixture.selected.isEmpty())
+        assertEquals(0, fixture.saveCalls)
+    }
+
+    @Test fun longListPinsDropTargetsOnlyWhileDragging() {
+        val fixture = show(count = 30, tags = listOf(BookmarkTag("tag", "Label")))
+        compose.onNodeWithTag("bookmark_collection").performScrollToKey("site-21")
+        compose.onNodeWithTag("quick_drop_tag_tag").assertIsNotDisplayed()
+        hold("site-22")
+        val target = compose.onNodeWithTag("quick_drop_tag_tag").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot.center
+        moveTo(target)
+        release()
+        assertEquals(listOf("site-22" to "tag"), fixture.addedTags)
+        assertEquals(0, fixture.saveCalls)
+        compose.onNodeWithTag("quick_drop_tag_tag").assertIsNotDisplayed()
+    }
+
+    // Match the platform dialog width to avoid Robolectric's text-field remeasure loop.
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h800dp")
+    fun droppingOnNewFolderOpensTheNameDialogAndCancelDoesNotSave() {
+        val fixture = show(count = 1, widthDp = 320)
+        val target = compose.onNodeWithTag("quick_drop_create_folder").fetchSemanticsNode().boundsInRoot.center
+        hold("site-0")
+        moveTo(target)
+        release()
+        compose.onNodeWithTag("folder_create_name").assertIsDisplayed()
+        compose.onNodeWithTag("folder_create_cancel").performClick()
+        compose.onNodeWithTag("folder_create_name").assertDoesNotExist()
+        assertNull(fixture.home.reorder)
+        assertEquals(0, fixture.saveCalls)
+        assertTrue(fixture.selected.isEmpty())
+    }
+
+    @Test fun repeatedTagTargetsApplyToTheDraggedBookmarkOnly() {
+        val items = records.take(3).mapIndexed { index, item ->
+            if (index == 0) item else item.copy(tagIds = setOf("tag"))
+        }
+        val fixture = show(items = items, tags = listOf(BookmarkTag("tag", "Label")))
+        revealCard("site-1")
+        val target = compose.onAllNodesWithTag("card_tag_tag").onFirst()
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        hold("site-0")
+        moveTo(target)
+        release()
+        assertEquals(listOf("site-0" to "tag"), fixture.addedTags)
+        assertEquals(0, fixture.saveCalls)
+        assertTrue(fixture.opened.isEmpty())
+    }
+
+    @Test fun cardTagOwnsItsTouchTargetAndNeverPicksUpTheBookmark() {
+        val fixture = show(
+            items = listOf(records.first().copy(tagIds = setOf("tag"))),
+            tags = listOf(BookmarkTag("tag", "Label")),
+        )
+        val chip = compose.onNodeWithTag("card_tag_tag").performScrollTo()
+        chip.performTouchInput { click() }
+        assertEquals(listOf("tag"), fixture.filters)
+        holdAt(chip.fetchSemanticsNode().boundsInRoot.center)
+        release()
+        assertTrue(fixture.startedOrders.isEmpty())
+        assertTrue(fixture.selected.isEmpty())
+        assertTrue(fixture.opened.isEmpty())
+    }
+
+    @Test fun droppingOnTheSideMarginCancelsAnEarlierValidSort() {
+        val fixture = show()
+        val target = revealCard("site-1")
+        val viewport = compose.onNodeWithTag("bookmark_collection").fetchSemanticsNode().boundsInRoot
+        hold("site-0")
+        moveTo(target)
+        assertNotEquals(fixture.ids, fixture.home.reorder!!.orderedIds)
+        moveTo(Offset(viewport.left + 2f, target.y))
+        release()
+        assertEquals(0, fixture.saveCalls)
+        assertTrue(fixture.selected.isEmpty())
+        assertNull(fixture.home.reorder)
     }
 
     @Test fun cancellingAMovedPointerDiscardsTheDraft() {
@@ -195,11 +284,12 @@ class HomeDragSortUiTest {
         items: List<BookmarkItem> = records.take(count),
         tags: List<BookmarkTag> = emptyList(),
         filter: TagFilter = TagFilter(),
+        widthDp: Int = 360,
     ): Fixture {
         val fixture = Fixture(HomeUiState(loading = false, bookmarks = items, tags = tags, tagFilter = filter, sorting = sorting))
         compose.setContent {
             WebShortcutsTheme(dynamicColor = false) {
-                Box(Modifier.requiredSize(360.dp, 640.dp)) {
+                Box(Modifier.requiredSize(widthDp.dp, 640.dp)) {
                     WebShortcutsApp(
                         fixture.home, resolver, remember { SnackbarHostState() },
                         onQueryChange = {}, onAdd = {}, onEdit = {}, onOpen = { fixture.opened += it.id },
@@ -207,6 +297,17 @@ class HomeDragSortUiTest {
                         onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                         onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
                         appearance = AppearancePreferences(layoutMode = layout), sortActions = fixture.actions,
+                        tagActions = TagActions(
+                            select = { item ->
+                                assertNull(fixture.home.reorder)
+                                fixture.selected += item.id
+                            },
+                            toggleFilter = { fixture.filters += it },
+                        ),
+                        onAddTagToBookmark = { id, tag ->
+                            assertNull(fixture.home.reorder)
+                            fixture.addedTags += id to tag
+                        },
                     )
                 }
             }
@@ -230,8 +331,9 @@ class HomeDragSortUiTest {
     private fun cardCenter(id: String): Offset =
         compose.onNodeWithTag("bookmark_card_$id").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
 
-    private fun hold(id: String) {
-        val point = cardCenter(id)
+    private fun hold(id: String) = holdAt(cardCenter(id))
+
+    private fun holdAt(point: Offset) {
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput { down(point); advanceEventTime(650) }
         compose.mainClock.advanceTimeBy(650)
@@ -254,6 +356,10 @@ class HomeDragSortUiTest {
     private class Fixture(initial: HomeUiState) {
         var home by mutableStateOf(initial)
         val opened = mutableListOf<String>()
+        val selected = mutableListOf<String>()
+        val filters = mutableListOf<String>()
+        val addedTags = mutableListOf<Pair<String, String>>()
+        var saveCalls = 0
         val startedOrders = mutableListOf<List<String>>()
         var commits = 0
         val ids: List<String> get() = home.bookmarks.map { it.id }
@@ -272,6 +378,7 @@ class HomeDragSortUiTest {
                 home = home.copy(reorder = draft.copy(orderedIds = moved))
             },
             save = {
+                saveCalls++
                 val draft = home.reorder!!
                 if (draft.orderedIds != draft.initialOrder) {
                     commits++

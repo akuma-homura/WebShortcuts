@@ -69,8 +69,11 @@ internal fun PreparedImport.plan(
 
 private fun mergeBackup(local: LibrarySnapshot, parsed: ParsedImport): ImportPlan {
     val folders = FolderImport(local.folders, parsed.folders, matchIds = true)
-    // ZIP preserves empty folders, including parents listed after their children.
-    parsed.folders.forEach { folders.resolve(it.id) }
+    // Resolving a child first may allocate its parent early. Append new folders in the ZIP's
+    // manual order, even when the first item is a descendant of the last root folder.
+    val destinations = parsed.folders.associate { it.id to folders.resolve(it.id) }
+    val added = folders.folders.drop(local.folders.size).associateBy { it.id }
+    val mergedFolders = local.folders + destinations.values.distinct().mapNotNull(added::get)
 
     val tags = local.tags.toMutableList()
     val byId = tags.associateBy { it.id }
@@ -88,7 +91,7 @@ private fun mergeBackup(local: LibrarySnapshot, parsed: ParsedImport): ImportPla
             if (!original.tagIds.containsAll(ids)) updates[item.id] = ids
             null
         } else {
-            val folderId = item.folderId?.let { folders.resolve(it) }
+            val folderId = item.folderId?.let(destinations::getValue)
             item.copy(tagIds = ids, folderId = folderId)
         }
     }
@@ -97,7 +100,7 @@ private fun mergeBackup(local: LibrarySnapshot, parsed: ParsedImport): ImportPla
         val additions = updates[item.id] ?: return@map item
         item.copy(tagIds = item.tagIds + additions, updatedAt = updatedAt)
     }
-    return ImportPlan(incoming, retained, tags, folders.folders, updates.size)
+    return ImportPlan(incoming, retained, tags, mergedFolders, updates.size)
 }
 
 /** Resolve siblings by name, never by a flattened path. Only ZIP IDs identify existing folders. */

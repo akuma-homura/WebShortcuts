@@ -39,7 +39,8 @@ object LibraryTags {
         val catalog = tags.toMutableList()
         val byName = catalog.associateBy { key(it.name) }.toMutableMap()
         val known = tags.map { it.id }.toSet()
-        val added = changes.addIds.intersect(known).toMutableSet()
+        check(known.containsAll(changes.addIds)) { "所选标签已被删除，请重新选择" }
+        val added = changes.addIds.toMutableSet()
         changes.newNames.forEach { raw ->
             val name = name(raw)
             val tag = byName[key(name)] ?: BookmarkTag(name = name).also {

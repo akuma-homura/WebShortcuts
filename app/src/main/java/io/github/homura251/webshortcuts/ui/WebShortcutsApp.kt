@@ -33,6 +33,7 @@ import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppCreateFolderDialog
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryActions
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryBar
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSelectionBar
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryScaffold
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryTopBar
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
@@ -88,8 +89,10 @@ fun WebShortcutsApp(
     onFolderQueryChange: (String) -> Unit = {},
     onNavigateBack: () -> Unit = {},
     folderActions: FolderActions = FolderActions(),
-    onMoveBookmarkToFolder: (String, String) -> Unit = { _, _ -> },
+    onMoveBookmarkToFolder: (String, String?) -> Unit = { _, _ -> },
     onAddTagToBookmark: (String, String) -> Unit = { _, _ -> },
+    onToggleEditorTag: (String) -> Unit = {},
+    onCreateFolderWithBookmark: (String, String?, String) -> Unit = { _, _, _ -> },
 ) {
     var showAbout by rememberSaveable { mutableStateOf(false) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
@@ -100,12 +103,19 @@ fun WebShortcutsApp(
     var createParent by rememberSaveable { mutableStateOf<String?>(null) }
     var showCreateFolder by rememberSaveable { mutableStateOf(false) }
     var pendingCreatedFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var createWithBookmarkId by rememberSaveable { mutableStateOf<String?>(null) }
     var showSorting by rememberSaveable { mutableStateOf<String?>(null) }
     var sortQuery by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<BookmarkItem?>(null) }
     val locale = LocalConfiguration.current.locales[0]
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(state.selectionMode) {
+        if (state.selectionMode) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
     val pageStates = rememberSaveableStateHolder()
     var savedDetailKeys by rememberSaveable { mutableStateOf(listOf<String>()) }
     val orderedTags = remember(state.bookmarks, state.tags, state.sorting, locale) {
@@ -151,6 +161,7 @@ fun WebShortcutsApp(
         keyboard?.hide()
         folderActions.nameChange("")
         createParent = state.activeFolder?.id
+        createWithBookmarkId = null
         pendingCreatedFolder = null
         showCreateFolder = true
     }
@@ -194,15 +205,17 @@ fun WebShortcutsApp(
         if (state.folderSaving) return@LaunchedEffect
         if (state.folderError != null) {
             pendingCreatedFolder = null
-        } else if (state.page == HomePage.FOLDERS && state.canNavigate && state.newFolderName.isEmpty()) {
+        } else if (state.canNavigate && state.newFolderName.isEmpty()) {
             state.folders.firstOrNull {
                 it.parentId == createParent && LibraryFolders.key(it.name) == LibraryFolders.key(pending.trim())
             }?.let {
+                val createdByDrop = createWithBookmarkId != null
                 pendingCreatedFolder = null
                 showCreateFolder = false
+                createWithBookmarkId = null
                 focusManager.clearFocus()
                 keyboard?.hide()
-                if (state.activeFolder?.id != it.id) onOpenFolder(FolderRoute(it.id))
+                if (!createdByDrop && state.activeFolder?.id != it.id) onOpenFolder(FolderRoute(it.id))
             }
         }
     }
@@ -249,13 +262,17 @@ fun WebShortcutsApp(
             )
         },
         bottomBar = {
-            AppLibraryBar(
+            if (state.selectionMode) AppSelectionBar(
+                enabled = state.selectedIds.isNotEmpty() && !state.folderSaving && !state.tagSaving && !state.transferBusy,
+                onMove = ::moveBookmarks,
+                onAddTags = { tagActions.editBatch(false) },
+                onRemoveTags = { tagActions.editBatch(true) },
+            ) else AppLibraryBar(
                 foldersSelected = state.page == HomePage.FOLDERS,
                 enabled = navigationEnabled,
                 onBookmarks = { navigate { onPageChange(HomePage.BOOKMARKS) } },
                 onFolders = { navigate { onPageChange(HomePage.FOLDERS) } },
-                onAdd = if (state.folderIndex) ::createFolder else ({ navigate(onAdd) }),
-                addFolder = state.folderIndex,
+                onAdd = { navigate(onAdd) },
             )
         },
     ) { padding ->
@@ -306,9 +323,16 @@ fun WebShortcutsApp(
                             onOpenFolder = { route -> navigate { onOpenFolder(route) } },
                             onCreateChildFolder = ::createFolder,
                             onSortFolders = { sortQuery = ""; showSorting = OrderTarget.FOLDERS.name },
-                            onMoveBookmarks = ::moveBookmarks,
                             onMoveBookmarkToFolder = onMoveBookmarkToFolder,
                             onAddTagToBookmark = onAddTagToBookmark,
+                            onMoveFolder = folderActions.moveFolder,
+                            onCreateFolderWithBookmark = { bookmarkId ->
+                                folderActions.nameChange("")
+                                createParent = state.activeFolder?.id
+                                pendingCreatedFolder = null
+                                createWithBookmarkId = bookmarkId
+                                showCreateFolder = true
+                            },
                         )
                     }
                 }
@@ -336,6 +360,7 @@ fun WebShortcutsApp(
             onEditTags = tagActions.editEditor,
             folders = orderedFolders,
             onFolderChange = folderActions.editorFolder,
+            onToggleTag = onToggleEditorTag,
             browsers = state.browsers,
             onBrowserChange = onBrowserChange,
             onImportLocal = onImportLocal,
@@ -344,9 +369,10 @@ fun WebShortcutsApp(
     if (showTagFilter && !state.selectionMode) TagPanel(stringResource(R.string.filter_tags), { showTagFilter = false }) {
         TagFilterContent(state, tagActions.filter)
     }
-    if (showCreateFolder && state.page == HomePage.FOLDERS && !state.loading && state.error == null) {
+    if (showCreateFolder && !state.loading && state.error == null) {
         AppCreateFolderDialog(
-            title = stringResource(if (createParent == null) R.string.folder_add else R.string.folder_add_child),
+            title = stringResource(if (createWithBookmarkId != null) R.string.touch_create_and_move
+                else if (createParent == null) R.string.folder_add else R.string.folder_add_child),
             name = state.newFolderName,
             onNameChange = folderActions.nameChange,
             error = state.folderError,
@@ -354,13 +380,16 @@ fun WebShortcutsApp(
             onConfirm = {
                 if (state.canNavigate && state.newFolderName.isNotBlank()) {
                     pendingCreatedFolder = state.newFolderName
-                    folderActions.create(state.newFolderName, createParent)
+                    val bookmarkId = createWithBookmarkId
+                    if (bookmarkId == null) folderActions.create(state.newFolderName, createParent)
+                    else onCreateFolderWithBookmark(state.newFolderName, createParent, bookmarkId)
                 }
             },
             onDismiss = {
                 if (!state.folderSaving) {
                     folderActions.nameChange("")
                     pendingCreatedFolder = null
+                    createWithBookmarkId = null
                     showCreateFolder = false
                 }
             },
@@ -381,6 +410,7 @@ fun WebShortcutsApp(
         onRename = folderActions.rename, onDelete = folderActions.delete,
         onClearError = { folderActions.nameChange("") },
         onDismiss = { showFolderManager = false; folderActions.nameChange("") },
+        onMoveFolder = folderActions.moveFolder,
     )
     if (showMoveFolder && state.selectionMode) {
         val locations = state.bookmarks.filter { it.id in state.selectedIds }.map { it.folderId }.distinct()

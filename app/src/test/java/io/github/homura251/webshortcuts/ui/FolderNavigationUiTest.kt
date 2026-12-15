@@ -40,6 +40,7 @@ class FolderNavigationUiTest {
     }
     private var home by mutableStateOf(HomeUiState(loading = false, bookmarks = records, tags = tags, folders = folders))
     private var addFolder: FolderRoute? = null
+    private var addRequested = false
 
     private fun showHome(): StateRestorationTester {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -51,7 +52,7 @@ class FolderNavigationUiTest {
                     home, resolver, remember { SnackbarHostState() },
                     onQueryChange = { home = home.copy(query = it) },
                     onSourceFilterChange = { home = home.copy(sourceFilter = it) },
-                    onAdd = { addFolder = home.activeFolder }, onEdit = {}, onOpen = {}, onPin = {},
+                    onAdd = { addFolder = home.activeFolder; addRequested = true }, onEdit = {}, onOpen = {}, onPin = {},
                     onUpdateShortcut = {}, onRefresh = {}, onRefreshAll = {}, onDelete = {},
                     onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                     onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
@@ -126,6 +127,16 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("folder_manager_query").assertIsDisplayed()
     }
 
+    @Test fun theFolderIndexAddsToTheSameBookmarkLibrary() {
+        home = home.selectPage(HomePage.FOLDERS)
+        showHome()
+        compose.onNodeWithTag("add_bookmark").assertIsDisplayed().performClick()
+        assertEquals(true, addRequested)
+        assertEquals(null, addFolder)
+        assertEquals(records, home.bookmarks)
+        compose.onNodeWithTag("add_folder").assertExists()
+    }
+
     @Test fun cardLabelFiltersInsideTheFolderAndUnfiledMayStillHaveLabels() {
         home = home.selectPage(HomePage.FOLDERS).openFolder(FolderRoute("b"))
         showHome()
@@ -150,7 +161,7 @@ class FolderNavigationUiTest {
     @Test fun movingASelectionChangesOnlyItsLocationAndOffersUnfiledSeparately() {
         home = home.copy(selectionMode = true, selectedIds = setOf("site-0", "site-2"))
         showHome()
-        compose.onNodeWithTag("batch_move_folder").performScrollTo().performClick()
+        compose.onNodeWithTag("batch_move_folder").assertIsDisplayed().performClick()
         // Mixed source locations do not claim that the whole selection is currently unfiled.
         compose.onNodeWithTag("folder_clear").assertIsNotSelected()
         compose.onNodeWithTag("folder_select_c").performScrollTo().performClick()
@@ -163,7 +174,7 @@ class FolderNavigationUiTest {
     @Test fun invalidatedSelectionClosesTheMoveSheetAndUnlocksNavigation() {
         home = home.copy(selectionMode = true, selectedIds = setOf("site-0"))
         showHome()
-        compose.onNodeWithTag("batch_move_folder").performScrollTo().performClick()
+        compose.onNodeWithTag("batch_move_folder").assertIsDisplayed().performClick()
         compose.onNodeWithTag("folder_list").assertExists()
         compose.runOnIdle { home = home.copy(selectionMode = false, selectedIds = emptySet()) }
         compose.onNodeWithTag("folder_list").assertDoesNotExist()
@@ -269,7 +280,8 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("nav_folders").assertIsNotEnabled()
         compose.onNodeWithTag("add_bookmark").assertIsNotEnabled()
         compose.runOnIdle { home = idle.copy(selectionMode = true, selectedIds = setOf(ids.first())) }
-        compose.onNodeWithTag("nav_folders").assertIsNotEnabled()
+        compose.onNodeWithTag("nav_folders").assertDoesNotExist()
+        compose.onNodeWithTag("batch_move_folder").assertIsDisplayed()
         compose.runOnIdle { home = idle.copy(transferBusy = true) }
         compose.onNodeWithTag("nav_folders").assertIsNotEnabled()
         compose.runOnIdle { home = idle.copy(importingLocal = true) }

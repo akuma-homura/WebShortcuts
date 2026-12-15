@@ -163,8 +163,8 @@ internal fun AppLibraryBar(
         val actionWidth = if (action == null) 0.dp else actionSize + AppSpacing.related
         val tabWidth = ((maxWidth - actionWidth - AppSpacing.content) / 2)
             .coerceIn(AppSpacing.minimumTouchTarget, 112.dp)
-        val bookmarks = stringResource(R.string.library_bookmarks_title)
-        val folders = stringResource(R.string.folders_title)
+        val bookmarks = stringResource(R.string.touch_all_bookmarks)
+        val folders = stringResource(R.string.touch_by_folder)
         val measurer = rememberTextMeasurer()
         val style = MaterialTheme.typography.labelLargeEmphasized
         val labelWidth = with(density) {

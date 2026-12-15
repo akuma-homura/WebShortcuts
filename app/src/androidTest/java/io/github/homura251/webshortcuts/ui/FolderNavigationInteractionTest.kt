@@ -152,7 +152,7 @@ class FolderLargeTextInteractionTest {
         assertLargeText("folder_create_name")
         compose.onNodeWithTag("folder_create_cancel").assertIsDisplayed().performClick()
         compose.onNodeWithTag("folder_index").performScrollToKey("folder:id:id-2000")
-        assertAboveControls("folder_open_id-2000", "add_folder")
+        assertAboveControls("folder_open_id-2000", "add_bookmark")
         compose.onNodeWithTag("folder_open_id-2000").performTouchInput { click() }
         compose.onNodeWithTag("bookmark_collection").performScrollToKey("page-1")
         assertAboveControls("bookmark_card_page-1", "add_bookmark")

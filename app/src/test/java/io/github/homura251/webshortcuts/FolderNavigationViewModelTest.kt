@@ -151,6 +151,80 @@ class FolderNavigationViewModelTest {
         assertEquals(HomePage.BOOKMARKS, vm.state.value.page)
     }
 
+    @Test fun aFolderShortcutCanOpenFromTheSharedCollectionAndPreservesItsFilters() = runBlocking {
+        val vm = launch()
+        vm.setQuery("Item")
+        vm.setTagFilter(workTag)
+        vm.openFolder(child)
+        assertEquals(HomePage.FOLDERS, vm.state.value.page)
+        assertEquals(child, vm.state.value.activeFolder)
+        assertEquals("", vm.state.value.query)
+        vm.setPage(HomePage.BOOKMARKS)
+        assertEquals("Item", vm.state.value.query)
+        assertEquals(workTag, vm.state.value.tagFilter)
+        assertEquals(items.map { it.id }, repo.library.value.bookmarks.map { it.id })
+    }
+
+    @Test fun directEditorTagsAndFolderSaveOnTheOriginalBookmarkTogether() = runBlocking {
+        val vm = launch()
+        val item = items.first()
+        vm.edit(item)
+        vm.setEditorFolder(work.id)
+        vm.toggleBookmarkEditorTag("docs")
+        assertEquals(item, repo.find(item.id))
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor == null } }
+        val changed = repo.find(item.id)!!
+        assertEquals(work.id, changed.folderId)
+        assertEquals(setOf("work"), changed.tagIds)
+        assertEquals(item.imageVersion, changed.imageVersion)
+        assertEquals(item.url, changed.url)
+        assertEquals(items.size, repo.library.value.bookmarks.size)
+    }
+
+    @Test fun aDirectMoveCanBeUndoneWithoutChangingTagsOrIdentity() = runBlocking {
+        val vm = launch()
+        val item = items.first()
+        vm.moveBookmarkToFolder(item.id, work.id)
+        val message = withTimeout(5000) { vm.organizationMessages.first() }
+        withTimeout(5000) { vm.state.first { !it.folderSaving } }
+        assertEquals(work.id, repo.find(item.id)!!.folderId)
+        vm.undoOrganization(message.token)
+        withTimeout(5000) { vm.state.first { !it.folderSaving } }
+        assertEquals(item, repo.find(item.id))
+    }
+
+    @Test fun anUndoPromptSurvivesCollectorRestartAndDismissalInvalidatesItsToken() = runBlocking {
+        val vm = launch()
+        val item = items.first()
+        vm.moveBookmarkToFolder(item.id, work.id)
+        val firstPrompt = withTimeout(5000) { vm.organizationMessages.first() }
+        withTimeout(5000) { vm.state.first { !it.folderSaving } }
+        val resumedPrompt = withTimeout(5000) { vm.organizationMessages.first() }
+        assertEquals(firstPrompt, resumedPrompt)
+        vm.dismissOrganizationMessage(resumedPrompt.token)
+        vm.undoOrganization(resumedPrompt.token)
+        assertEquals(work.id, repo.find(item.id)!!.folderId)
+    }
+
+    @Test fun creatingAFolderFromADropMovesTheOriginalAndUndoRemovesOnlyTheUnusedFolder() = runBlocking {
+        val vm = launch()
+        val item = items.first()
+        vm.createFolderWithBookmark("Reading", work.id, item.id)
+        val message = withTimeout(5000) { vm.organizationMessages.first() }
+        withTimeout(5000) { vm.state.first { !it.folderSaving } }
+        val created = repo.library.value.folders.first { it.name == "Reading" }
+        assertEquals(work.id, created.parentId)
+        assertEquals(created.id, repo.find(item.id)!!.folderId)
+        assertEquals(HomePage.BOOKMARKS, vm.state.value.page)
+        assertNull(vm.state.value.activeFolder)
+        assertEquals(items.size, repo.library.value.bookmarks.size)
+        vm.undoOrganization(message.token)
+        withTimeout(5000) { vm.state.first { !it.folderSaving } }
+        assertEquals(item, repo.find(item.id))
+        assertFalse(repo.library.value.folders.any { it.id == created.id })
+    }
+
     @Test fun folderIdentitySurvivesRenameAndDeletionLeavesAllTagsAndBookmarks() = runBlocking {
         val vm = launch()
         vm.setTagFilter(both)
@@ -474,6 +548,26 @@ class FolderNavigationViewModelTest {
         assertEquals(docs, vm.state.value.activeFolder)
         assertNull(vm.state.value.reorder)
         assertEquals(items.map { it.id }, repo.library.value.bookmarks.map { it.id })
+    }
+
+    @Test fun reorderingFolderSearchResultsPreservesOtherParentsAndTheirHiddenSiblings() = runBlocking {
+        val mixed = listOf(
+            BookmarkFolder("a", "Match A"), BookmarkFolder("hidden", "Hidden", "parent"),
+            BookmarkFolder("c", "Match C", "parent"), BookmarkFolder("b", "Match B"),
+            BookmarkFolder("parent", "Parent"),
+        )
+        repo.replaceAll(LibrarySnapshot(emptyList(), emptyList(), mixed))
+        val vm = launch()
+        vm.setPage(HomePage.FOLDERS)
+        vm.setSorting(LibrarySortPreferences(folders = FolderSortField.MANUAL))
+        vm.setFolderQuery("Match")
+        assertTrue(vm.beginFolderDrag(listOf("a", "c", "b")))
+        vm.moveReorder("a", 2)
+        assertEquals(listOf("b", "c", "a"), vm.state.value.reorder!!.orderedIds)
+        vm.saveReorder()
+        withTimeout(5000) { vm.state.first { it.reorder == null } }
+        assertEquals(listOf("b", "hidden", "c", "a", "parent"), repo.library.value.folders.map { it.id })
+        assertEquals(mixed.associate { it.id to it.parentId }, repo.library.value.folders.associate { it.id to it.parentId })
     }
 
     private suspend fun launch(saved: SavedStateHandle = SavedStateHandle()): MainViewModel {

@@ -118,6 +118,21 @@ class ImportDestinationTest {
         assertEquals(source.parsed.folders, source.plan(local, ImportMode.REPLACE, true, null).folders)
     }
 
+    @Test fun zipMergePreservesManualOrderWhenADescendantPrecedesItsRoot() {
+        val parent = BookmarkFolder("parent", "Last")
+        val child = BookmarkFolder("child", "Child", parent.id)
+        val first = BookmarkFolder("first", "First")
+        val folders = listOf(child, first, parent)
+        val item = BookmarkItem(id = "same", title = "Site", url = "https://one.test/", folderId = child.id)
+        val zip = PreparedImport("zip", TransferFormat.BACKUP_ZIP,
+            ParsedImport(listOf(item), folders = folders), emptyMap())
+        val local = LibrarySnapshot(folders = listOf(BookmarkFolder("local", "Existing")))
+        val merged = zip.plan(local, ImportMode.MERGE, false, null).library
+        assertEquals(local.folders + folders, merged.folders)
+        assertEquals(listOf(item), merged.bookmarks)
+        assertEquals(merged, zip.plan(merged, ImportMode.MERGE, false, null).library)
+    }
+
     @Test fun folderLimitCanBeRecoveredByTurningOffGroupingWithoutReparsing() {
         val folders = List(LibraryFolders.MAX_FOLDERS + 1) { index ->
             BookmarkFolder("f$index", "Folder $index", if (index == 0) null else "f${index - 1}")

@@ -68,7 +68,7 @@ data class HomeUiState(
     }
 
     internal fun openFolder(route: FolderRoute): HomeUiState {
-        if (!canNavigate || page != HomePage.FOLDERS || !route.existsIn(folders)) return this
+        if (!canNavigate || !route.existsIn(folders)) return this
         val detail = folderScope?.takeIf { it.folder == route } ?: BookmarkScope(folder = route)
         return showScopes(HomePage.FOLDERS, bookmarkScope, detail, showDetail = true)
     }

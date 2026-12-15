@@ -439,7 +439,8 @@ internal fun BookmarkTagRow(
     onMoreClick: (() -> Unit)? = null,
     onCardSurface: Boolean = false,
     dragState: BookmarkDragState? = null,
-    onDropTag: (String) -> Unit = {},
+    hostId: String? = null,
+    onDropTag: (String, String) -> Unit = { _, _ -> },
 ) {
     var showAll by rememberSaveable { mutableStateOf(false) }
     val measurer = rememberTextMeasurer()
@@ -472,10 +473,14 @@ internal fun BookmarkTagRow(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             tags.take(widths.size).forEachIndexed { index, tag ->
-                Box(Modifier.width(widths[index]).libraryDropTarget(dragState, "tag:${tag.id}") { onDropTag(tag.id) }) {
+                // IDs may contain separators and several cards may display the same tag.
+                val key = "card-tag:${hostId?.length}:$hostId:${tag.id}"
+                Box(Modifier.width(widths[index])
+                    .excludeFromBookmarkDrag(dragState, key)
+                    .libraryDropTarget(dragState, key, hostId) { source -> onDropTag(source, tag.id) }) {
                     CompactTagChoice(
                         name = tag.name,
-                        selected = tag.id in selected,
+                        selected = tag.id in selected || dragState?.hoveredKey == key,
                         count = null,
                         key = "card_tag_${tag.id}",
                         enabled = enabled,
@@ -488,7 +493,8 @@ internal fun BookmarkTagRow(
                 ExpressiveTextButton(
                     onClick = { if (onMoreClick != null) onMoreClick() else showAll = true },
                     enabled = enabled,
-                    modifier = Modifier.width(overflowWidth).heightIn(min = 48.dp).testTag("more_tags"),
+                    modifier = Modifier.width(overflowWidth).heightIn(min = AppSpacing.minimumTouchTarget)
+                        .excludeFromBookmarkDrag(dragState, "more-tags:$hostId").testTag("more_tags"),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Text("+${tags.size - widths.size}", style = style, maxLines = 1)
