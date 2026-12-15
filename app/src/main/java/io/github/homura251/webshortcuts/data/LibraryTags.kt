@@ -5,12 +5,6 @@ import java.util.UUID
 
 data class BookmarkTag(val id: String = UUID.randomUUID().toString(), val name: String)
 
-/** Catalog and associations always form one persisted, observable transaction. */
-data class LibrarySnapshot(
-    val bookmarks: List<BookmarkItem> = emptyList(),
-    val tags: List<BookmarkTag> = emptyList(),
-)
-
 data class TagChanges(
     val addIds: Set<String> = emptySet(),
     val removeIds: Set<String> = emptySet(),
@@ -45,7 +39,8 @@ object LibraryTags {
         val catalog = tags.toMutableList()
         val byName = catalog.associateBy { key(it.name) }.toMutableMap()
         val known = tags.map { it.id }.toSet()
-        val added = changes.addIds.intersect(known).toMutableSet()
+        check(known.containsAll(changes.addIds)) { "所选标签已被删除，请重新选择" }
+        val added = changes.addIds.toMutableSet()
         changes.newNames.forEach { raw ->
             val name = name(raw)
             val tag = byName[key(name)] ?: BookmarkTag(name = name).also {

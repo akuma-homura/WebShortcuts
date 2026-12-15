@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
@@ -12,7 +13,9 @@ import io.github.homura251.webshortcuts.ui.SourceFilter
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -33,7 +36,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ShortcutSourcesViewModelTest {
     private lateinit var application: WebShortcutsApplication
-    private val stores = mutableListOf<ViewModelStore>()
+    private val stores = mutableListOf<Pair<ViewModelStore, Job>>()
 
     @Before fun prepare() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -41,7 +44,19 @@ class ShortcutSourcesViewModelTest {
         application.filesDir.listFiles()?.forEach { it.deleteRecursively() }
         application.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
     }
-    @After fun finish() { stores.forEach { it.clear() }; Dispatchers.resetMain() }
+
+    @After fun finish() {
+        try {
+            // Closing the editor publishes its state before the asynchronous draft cleanup ends.
+            // clear() requests cancellation. Wait for the IO continuations before replacing Main.
+            stores.forEach { (store, _) -> store.clear() }
+            runBlocking {
+                withTimeout(5000) { stores.forEach { (_, job) -> job.join() } }
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test fun `changing only the browser is saved and resetting to automatic is saved`() = runBlocking {
         val item = BookmarkItem(title = "Work", url = "https://example.com/", selectedIconSource = IconSourceMode.GENERATED)
@@ -132,12 +147,15 @@ class ShortcutSourcesViewModelTest {
     }
 
     private suspend fun viewModel(handle: SavedStateHandle = SavedStateHandle()): MainViewModel {
-        val store = ViewModelStore().also(stores::add)
+        val store = ViewModelStore()
         val provider = ViewModelProvider(store, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = MainViewModel(application, handle) as T
         })
-        return provider[MainViewModel::class.java].also { vm -> withTimeout(5000) { vm.state.first { !it.loading } } }
+        return provider[MainViewModel::class.java].also { vm ->
+            stores += store to vm.viewModelScope.coroutineContext.job
+            withTimeout(5000) { vm.state.first { !it.loading } }
+        }
     }
     private suspend fun awaitClosed(vm: MainViewModel) { withTimeout(5000) { vm.state.first { it.editor == null } } }
 }

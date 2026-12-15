@@ -14,15 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
@@ -31,6 +28,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +47,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.LibraryOrdering
@@ -113,7 +112,7 @@ internal fun TagPanel(
                 .padding(start = AppSpacing.page, end = AppSpacing.page, bottom = AppSpacing.content),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.related),
         ) {
-            SheetHeader(title, onDismiss, icon = Icons.AutoMirrored.Filled.Label, dismissEnabled = canDismiss)
+            SheetHeader(title, onDismiss, icon = AppSymbols.Label, dismissEnabled = canDismiss)
             content()
         }
     }
@@ -126,7 +125,21 @@ internal fun ColumnScope.TagFilterContent(state: HomeUiState, onChange: (TagFilt
     val ordered = remember(state.bookmarks, state.tags, state.sorting, locale) {
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
     }
-    val counts = remember(state.bookmarks) { LibraryOrdering.tagCounts(state.bookmarks) }
+    val folder = state.activeFolder
+    val scoped = folder != null || state.query.isNotBlank() || state.sourceFilter != SourceFilter.ALL
+    // Show the choices available before applying tags. The panel's own query searches tag names only.
+    val candidates = remember(state.bookmarks, state.tags, state.query, state.sourceFilter, folder) {
+        if (!scoped) state.bookmarks
+        else LibraryTags.filter(state.bookmarks, state.tags, state.query, TagFilter()).filter { item ->
+            (folder == null || item.folderId == folder.id) && when (state.sourceFilter) {
+                SourceFilter.ALL -> true
+                SourceFilter.WEB -> !item.isLocal
+                SourceFilter.LOCAL -> item.isLocal
+            }
+        }
+    }
+    val counts = remember(candidates) { LibraryOrdering.tagCounts(candidates) }
+    val untagged = remember(candidates) { candidates.count { it.tagIds.isEmpty() } }
     TagSearch(query, { query = it }, "filter_tag_search")
     Text(
         stringResource(R.string.tag_filter_hint),
@@ -140,9 +153,9 @@ internal fun ColumnScope.TagFilterContent(state: HomeUiState, onChange: (TagFilt
     ) {
         item {
             CompactTagChoice(
-                stringResource(R.string.all_bookmarks),
+                stringResource(if (scoped) R.string.tag_current_scope else R.string.all_bookmarks),
                 !state.tagFilter.active,
-                state.bookmarks.size,
+                candidates.size,
                 "filter_all",
             ) { onChange(TagFilter()) }
         }
@@ -150,7 +163,7 @@ internal fun ColumnScope.TagFilterContent(state: HomeUiState, onChange: (TagFilt
             CompactTagChoice(
                 stringResource(R.string.untagged),
                 state.tagFilter.untagged,
-                state.bookmarks.count { it.tagIds.isEmpty() },
+                untagged,
                 "filter_untagged",
             ) { onChange(TagFilter(untagged = true)) }
         }
@@ -197,17 +210,6 @@ internal fun ColumnScope.TagEditorContent(
     val query = state.pendingName
     var composing by remember(state.targetIds, state.mode, state.forEditor) { mutableStateOf(false) }
     val removing = state.mode == TagEditMode.REMOVE
-    Text(
-        stringResource(
-            when {
-                removing -> R.string.remove_tags_hint
-                state.forEditor -> R.string.edit_editor_tags_hint
-                else -> R.string.edit_tags_hint
-            }
-        ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
     TagSearchInput(
         query,
         onPendingChange,
@@ -218,31 +220,48 @@ internal fun ColumnScope.TagEditorContent(
         addKey = "create_draft_tag",
         onComposingChange = { composing = it },
     )
-    if (!removing && query.isNotBlank()) {
-        val existing = tags.any { LibraryTags.key(it.name) == LibraryTags.key(query.trim()) } ||
-            state.newNames.any { LibraryTags.key(it) == LibraryTags.key(query.trim()) }
-        Text(
-            stringResource(if (existing) R.string.tag_select_on_save else R.string.tag_add_on_save, query.trim()),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("tag_pending_save_hint"),
-        )
-    }
-    if (state.error != null) {
-        Text(
-            state.error,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("tag_error"),
-        )
+    val grid = rememberLazyGridState()
+    // Hints scroll with the choices so a short sheet can still show a complete touch target.
+    LaunchedEffect(query, state.error) {
+        if (query.isNotBlank() || state.error != null) grid.scrollToItem(0)
     }
     LazyVerticalGrid(
         tagColumns(),
         Modifier.fillMaxWidth().weight(1f, fill = false).testTag("edit_tag_list"),
+        state = grid,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            when {
+                state.error != null -> Text(
+                    state.error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("tag_error"),
+                )
+                !removing && query.isNotBlank() -> {
+                    val existing = tags.any { LibraryTags.key(it.name) == LibraryTags.key(query.trim()) } ||
+                        state.newNames.any { LibraryTags.key(it) == LibraryTags.key(query.trim()) }
+                    Text(
+                        stringResource(if (existing) R.string.tag_select_on_save else R.string.tag_add_on_save, query.trim()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("tag_pending_save_hint"),
+                    )
+                }
+                else -> Text(
+                    stringResource(when {
+                        removing -> R.string.remove_tags_hint
+                        state.forEditor -> R.string.edit_editor_tags_hint
+                        else -> R.string.edit_tags_hint
+                    }),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         gridItems(tags.filter { it.id in state.selectedIds || it.name.contains(query.trim(), true) }, key = { it.id }) { tag ->
             CompactTagChoice(
                 tag.name,
@@ -338,7 +357,7 @@ internal fun ColumnScope.TagManagerContent(
             enabled = !state.tagSaving && !state.transferBusy && state.reorder == null,
             modifier = Modifier.testTag("open_tag_sort"),
         ) {
-            Icon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.sort_current, sortLabel(state.sorting, OrderTarget.TAGS)))
+            Icon(AppSymbols.Sort, stringResource(R.string.sort_current, sortLabel(state.sorting, OrderTarget.TAGS)))
         }
     }
     (validationError ?: state.tagError)?.let {
@@ -355,14 +374,14 @@ internal fun ColumnScope.TagManagerContent(
                 count = filteredTags.size,
                 title = tag.name,
                 supporting = stringResource(R.string.tag_bookmark_count, counts[tag.id] ?: 0),
-                icon = Icons.AutoMirrored.Filled.Label,
+                icon = AppSymbols.Label,
                 trailingContent = {
                     Row {
                         ExpressiveIconButton(onClick = { renameId = tag.id; renameName = tag.name }, enabled = !state.tagSaving) {
-                            Icon(Icons.Default.Edit, stringResource(R.string.rename_tag_name, tag.name))
+                            Icon(AppSymbols.Edit, stringResource(R.string.rename_tag_name, tag.name))
                         }
                         ExpressiveIconButton(onClick = { deleteId = tag.id }, enabled = !state.tagSaving) {
-                            Icon(Icons.Default.DeleteOutline, stringResource(R.string.delete_tag_name, tag.name))
+                            Icon(AppSymbols.DeleteOutline, stringResource(R.string.delete_tag_name, tag.name))
                         }
                     }
                 },
@@ -442,6 +461,9 @@ internal fun BookmarkTagRow(
     enabled: Boolean = true,
     onMoreClick: (() -> Unit)? = null,
     onCardSurface: Boolean = false,
+    dragState: BookmarkDragState? = null,
+    hostId: String? = null,
+    onDropTag: (String, String) -> Unit = { _, _ -> },
 ) {
     var showAll by rememberSaveable { mutableStateOf(false) }
     val measurer = rememberTextMeasurer()
@@ -474,10 +496,14 @@ internal fun BookmarkTagRow(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             tags.take(widths.size).forEachIndexed { index, tag ->
-                Box(Modifier.width(widths[index])) {
+                // IDs may contain separators and several cards may display the same tag.
+                val key = "card-tag:${hostId?.length}:$hostId:${tag.id}"
+                Box(Modifier.width(widths[index])
+                    .excludeFromBookmarkDrag(dragState, key)
+                    .libraryDropTarget(dragState, key, hostId) { source -> onDropTag(source, tag.id) }) {
                     CompactTagChoice(
                         name = tag.name,
-                        selected = tag.id in selected,
+                        selected = tag.id in selected || dragState?.hoveredKey == key,
                         count = null,
                         key = "card_tag_${tag.id}",
                         enabled = enabled,
@@ -490,7 +516,8 @@ internal fun BookmarkTagRow(
                 ExpressiveTextButton(
                     onClick = { if (onMoreClick != null) onMoreClick() else showAll = true },
                     enabled = enabled,
-                    modifier = Modifier.width(overflowWidth).heightIn(min = 48.dp).testTag("more_tags"),
+                    modifier = Modifier.width(overflowWidth).heightIn(min = AppSpacing.minimumTouchTarget)
+                        .excludeFromBookmarkDrag(dragState, "more-tags:$hostId").testTag("more_tags"),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Text("+${tags.size - widths.size}", style = style, maxLines = 1)

@@ -4,6 +4,7 @@ import androidx.lifecycle.*
 import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.data.*
 import io.github.homura251.webshortcuts.ui.OrderTarget
+import io.github.homura251.webshortcuts.ui.SourceFilter
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -149,6 +150,187 @@ class SortingViewModelTest {
         } finally { application.container.mutationMutex.unlock() }
         await { vm.state.value.reorder == null }
         assertEquals(items, repo.library.value.bookmarks)
+    }
+
+    @Test fun homeDragStartsFromDisplayedOrderAndPersistsManualSortingOnlyAfterDrop() = runBlocking {
+        seed()
+        val vm = vm()
+        val automatic = LibrarySortPreferences(bookmarks = BookmarkSortField.TITLE,
+            bookmarkDirection = SortDirection.DESCENDING, tags = TagSortField.COUNT, tagDirection = SortDirection.DESCENDING)
+        vm.setSorting(automatic)
+        val visible = LibraryOrdering.bookmarks(repo.library.value, "", TagFilter(), automatic).map { it.id }
+        assertEquals(items.asReversed().map { it.id }, visible)
+        assertTrue(vm.beginBookmarkDrag(visible))
+        assertTrue(vm.state.value.reorder!!.inline)
+        assertEquals(visible, vm.state.value.reorder!!.initialOrder)
+        assertEquals(visible, vm.state.value.reorder!!.orderedIds)
+        assertEquals(automatic, vm.state.value.sorting)
+        vm.moveReorder("site-4", 1)
+        val expected = listOf(items[3], items[4], items[2], items[1], items[0])
+        assertEquals(items, repo.library.value.bookmarks)
+        vm.saveReorder()
+        await { vm.state.value.reorder == null }
+        assertEquals(expected, repo.library.value.bookmarks)
+        val manualAfterDrop = automatic.copy(bookmarks = BookmarkSortField.MANUAL)
+        assertEquals(manualAfterDrop, vm.state.value.sorting)
+        assertEquals(manualAfterDrop, SortPreferences(application).state.value)
+        val reopened = BookmarkRepository(application)
+        reopened.load()
+        assertEquals(expected, reopened.library.value.bookmarks)
+        assertEquals("手动顺序已保存", withTimeout(1000) { vm.messages.first() })
+    }
+
+    @Test fun cancelledAndUnchangedHomeDragsKeepDiskAndAutomaticPreferenceUntouched() = runBlocking {
+        seed()
+        val vm = vm()
+        val automatic = LibrarySortPreferences(bookmarks = BookmarkSortField.TITLE, bookmarkDirection = SortDirection.DESCENDING)
+        vm.setSorting(automatic)
+        val visible = items.asReversed().map { it.id }
+        val before = File(application.filesDir, "bookmarks.json").readText()
+        assertTrue(vm.beginBookmarkDrag(visible))
+        vm.moveReorder("site-4", 1)
+        vm.cancelReorder()
+        assertNull(vm.state.value.reorder)
+        assertEquals(automatic, vm.state.value.sorting)
+
+        // An unchanged drop must finish immediately even if the persistence mutex is occupied.
+        repeat(2) { attempt ->
+            assertTrue(vm.beginBookmarkDrag(visible))
+            if (attempt == 1) {
+                vm.moveReorder("site-4", 1)
+                vm.moveReorder("site-4", 0)
+            }
+            application.container.mutationMutex.lock()
+            try {
+                vm.saveReorder()
+                assertNull(vm.state.value.reorder)
+            } finally { application.container.mutationMutex.unlock() }
+        }
+        assertEquals(items, repo.library.value.bookmarks)
+        assertEquals(before, File(application.filesDir, "bookmarks.json").readText())
+        assertEquals(automatic, SortPreferences(application).state.value)
+    }
+
+    @Test fun filteredHomeDragKeepsHiddenSlotsAndLatestMetadataIncludingSourceFiltering() = runBlocking {
+        val file = application.container.localPageStore.restoreBytes("hidden.html", "<html>Hidden</html>".toByteArray())
+        val local = items[2].copy(url = "", sourceType = BookmarkSourceType.HTML,
+            localFileName = file, localDisplayName = "hidden.html")
+        repo.replaceAll(LibrarySnapshot(items.map { if (it.id == local.id) local else it }, tags))
+        val vm = vm()
+        vm.setSorting(LibrarySortPreferences(bookmarks = BookmarkSortField.TITLE, bookmarkDirection = SortDirection.ASCENDING))
+        vm.setQuery("Site")
+        vm.setTagFilter(TagFilter(setOf("work", "docs")))
+        vm.setSourceFilter(SourceFilter.WEB)
+        assertFalse(vm.beginBookmarkDrag(listOf("site-0", "site-2", "site-4")))
+        assertTrue(vm.beginBookmarkDrag(listOf("site-0", "site-4")))
+        vm.moveReorder("site-4", 0)
+        val latest = items[0].copy(updatedAt = 99, imageVersion = 3)
+        repo.save(latest)
+        vm.saveReorder()
+        await { vm.state.value.reorder == null }
+        assertEquals(listOf(items[4], items[1], local, items[3], latest), repo.library.value.bookmarks)
+        assertEquals("Site", vm.state.value.query)
+        assertEquals(setOf("work", "docs"), vm.state.value.tagFilter.ids)
+        assertEquals(SourceFilter.WEB, vm.state.value.sourceFilter)
+    }
+
+    @Test fun homeDragValidatesVisibleIdsAndLocksCompetingActions() = runBlocking {
+        seed()
+        val vm = vm()
+        val ids = items.map { it.id }
+        assertFalse(vm.beginBookmarkDrag(emptyList()))
+        assertFalse(vm.beginBookmarkDrag(ids.take(1)))
+        assertFalse(vm.beginBookmarkDrag(ids.dropLast(1)))
+        assertFalse(vm.beginBookmarkDrag(ids + ids.first()))
+        assertFalse(vm.beginBookmarkDrag(ids.dropLast(1) + "missing"))
+        assertNull(vm.state.value.reorder)
+        vm.select(items[0])
+        assertFalse(vm.beginBookmarkDrag(ids))
+        vm.cancelSelection()
+        vm.add()
+        assertFalse(vm.beginBookmarkDrag(ids))
+        vm.dismissEditor()
+        val lease = application.container.transferGate.begin()!!
+        assertFalse(vm.beginBookmarkDrag(ids))
+        application.container.transferGate.end(lease)
+
+        assertTrue(vm.beginBookmarkDrag(ids))
+        assertFalse(vm.beginBookmarkDrag(ids.asReversed()))
+        vm.setQuery("blocked")
+        vm.setTagFilter(TagFilter(untagged = true))
+        vm.setSourceFilter(SourceFilter.LOCAL)
+        vm.setSorting(manual)
+        vm.add()
+        vm.select(items[0])
+        assertEquals(ids, vm.state.value.reorder!!.orderedIds)
+        assertEquals("", vm.state.value.query)
+        assertEquals(TagFilter(), vm.state.value.tagFilter)
+        assertEquals(SourceFilter.ALL, vm.state.value.sourceFilter)
+        assertEquals(LibrarySortPreferences(), vm.state.value.sorting)
+        assertNull(vm.state.value.editor)
+        assertFalse(vm.state.value.selectionMode)
+        vm.cancelReorder()
+    }
+
+    @Test fun homeDragStructuralConflictAndTransferNeverSwitchSortingOrOverwriteChanges() = runBlocking {
+        seed()
+        val vm = vm()
+        assertTrue(vm.beginBookmarkDrag(items.map { it.id }))
+        vm.moveReorder("site-4", 0)
+        repo.delete("site-0")
+        await { vm.state.value.reorder == null }
+        val remaining = items.drop(1)
+        assertEquals(remaining, repo.library.value.bookmarks)
+        assertEquals(LibrarySortPreferences(), vm.state.value.sorting)
+
+        assertTrue(vm.beginBookmarkDrag(remaining.map { it.id }))
+        vm.moveReorder("site-4", 0)
+        application.container.mutationMutex.lock()
+        try {
+            vm.saveReorder()
+            vm.saveReorder()
+            vm.cancelReorder()
+            assertTrue(vm.state.value.reorder!!.saving)
+            val lease = application.container.transferGate.begin()!!
+            application.container.transferGate.end(lease)
+        } finally { application.container.mutationMutex.unlock() }
+        await { vm.state.value.reorder == null }
+        assertEquals(remaining, repo.library.value.bookmarks)
+        assertEquals(LibrarySortPreferences(), SortPreferences(application).state.value)
+    }
+
+    @Test fun failedHomeDropRestoresTheCollectionAndAllowsAnotherGesture() = runBlocking {
+        seed()
+        val vm = vm()
+        assertTrue(vm.beginBookmarkDrag(items.map { it.id }))
+        vm.moveReorder("site-4", 0)
+        val blocker = File(application.filesDir, "bookmarks.json.new").apply { mkdirs() }
+        try {
+            vm.saveReorder()
+            await { vm.state.value.reorder == null }
+            assertEquals(items, repo.library.value.bookmarks)
+            assertEquals(LibrarySortPreferences(), SortPreferences(application).state.value)
+            assertTrue(withTimeout(1000) { vm.messages.first() }.contains("已恢复原顺序"))
+        } finally { blocker.deleteRecursively() }
+        val reopened = BookmarkRepository(application)
+        reopened.load()
+        assertEquals(items, reopened.library.value.bookmarks)
+        assertTrue(vm.beginBookmarkDrag(items.map { it.id }))
+        vm.cancelReorder()
+    }
+
+    @Test fun interruptedHomeGestureIsNotRestoredAsAnOrganizer() = runBlocking {
+        seed()
+        val saved = SavedStateHandle()
+        val first = vm(saved)
+        assertTrue(first.beginBookmarkDrag(items.map { it.id }))
+        first.moveReorder("site-4", 0)
+        assertFalse(saved.keys().any { it.startsWith("order.") })
+        stores.last().clear()
+        val restored = vm(saved)
+        assertNull(restored.state.value.reorder)
+        assertEquals(items, restored.state.value.bookmarks)
+        assertEquals(LibrarySortPreferences(), restored.state.value.sorting)
     }
 
     private suspend fun seed() = repo.replaceAll(LibrarySnapshot(items, tags))

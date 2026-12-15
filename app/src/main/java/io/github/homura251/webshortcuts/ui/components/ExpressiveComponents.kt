@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -28,17 +26,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,7 +82,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -101,11 +91,14 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.rules.AppComponentRules
+import io.github.homura251.webshortcuts.core.designsystem.rules.appSegmentShapes
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppConnectedChoices
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.ui.theme.AppSpacing
 import io.github.homura251.webshortcuts.ui.theme.AppTheme
 import io.github.homura251.webshortcuts.ui.theme.animatedIconTint
@@ -138,7 +131,7 @@ fun TonalCard(
     } else {
         baseContainer
     }
-    val shape = if (inset) MaterialTheme.shapes.medium else MaterialTheme.shapes.large
+    val shape = if (inset) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraLarge
     val border = when {
         inset -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (surfaces.isDark) 0.22f else 0.32f))
         emphasis == TonalEmphasis.NEUTRAL -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (surfaces.isDark) 0.26f else 0.38f))
@@ -169,6 +162,7 @@ fun InteractiveTonalCard(
     enabled: Boolean = true,
     compact: Boolean = false,
     accentTint: Color? = null,
+    dragging: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -192,17 +186,17 @@ fun InteractiveTonalCard(
         surfaces.card
     }
     val container by animateColorAsState(
-        targetValue = if (selected) scheme.secondaryContainer else restingContainer,
+        targetValue = if (selected || dragging) scheme.tertiaryContainer else restingContainer,
         animationSpec = motion.fastEffectsSpec(),
         label = "card_container",
     )
     val foreground by animateColorAsState(
-        targetValue = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+        targetValue = if (selected || dragging) scheme.onTertiaryContainer else scheme.onSurface,
         animationSpec = motion.fastEffectsSpec(),
         label = "card_content",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = if (surfaces.isDark) 0.28f else 0.40f),
+        targetValue = if (selected || dragging) scheme.primary else scheme.outlineVariant.copy(alpha = if (surfaces.isDark) 0.28f else 0.40f),
         animationSpec = motion.fastEffectsSpec(),
         label = "card_border",
     )
@@ -228,7 +222,7 @@ fun InteractiveTonalCard(
         shape = shape,
         color = container,
         contentColor = foreground,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        border = BorderStroke(if (selected || dragging) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(
             modifier = Modifier.padding(if (compact) AppSpacing.compactCard else AppSpacing.content),
@@ -332,8 +326,8 @@ fun ExpressiveTonalIconButton(
     val scheme = MaterialTheme.colorScheme
     val colors = if (highlighted) {
         IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = scheme.primaryContainer,
-            contentColor = scheme.onPrimaryContainer,
+            containerColor = scheme.tertiaryContainer,
+            contentColor = scheme.onTertiaryContainer,
         )
     } else {
         IconButtonDefaults.filledTonalIconButtonColors(
@@ -380,12 +374,7 @@ data class ExpressiveChoiceOption<T>(
     val enabled: Boolean = true,
 )
 
-/**
- * Connected Expressive Pill Selector.
- * Morphs inner/outer corners via spatial spring when pressed or selected, preserves Role.RadioButton
- * `selected` semantics for UI tests, and automatically wraps into FlowRow at >= 150% font scale.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** Existing screens and the new folder controls share a single connected button group. */
 @Composable
 fun <T> ExpressiveConnectedChoices(
     options: List<ExpressiveChoiceOption<T>>,
@@ -396,127 +385,7 @@ fun <T> ExpressiveConnectedChoices(
     fillWidth: Boolean = false,
     onCardSurface: Boolean = false,
 ) {
-    if (LocalDensity.current.fontScale >= 1.5f) {
-        FlowRow(
-            modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.micro),
-        ) {
-            options.forEach { option ->
-                val isSelected = option.value == selected
-                ExpressiveFilterChip(
-                    selected = isSelected,
-                    onClick = { onSelect(option.value) },
-                    enabled = enabled && option.enabled,
-                    leadingIcon = when {
-                        isSelected -> ({ Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) })
-                        option.icon != null -> ({ Icon(option.icon, contentDescription = null, modifier = Modifier.size(16.dp)) })
-                        else -> null
-                    },
-                    label = { Text(option.label, textAlign = TextAlign.Center) },
-                    modifier = option.testTag?.let { Modifier.testTag(it) } ?: Modifier,
-                )
-            }
-        }
-        return
-    }
-
-    val motion = MaterialTheme.motionScheme
-    val scheme = MaterialTheme.colorScheme
-    val surfaces = AppTheme.surfaces
-    val restingBg = if (onCardSurface) surfaces.inset else surfaces.card
-
-    Row(
-        modifier = modifier.selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        options.forEachIndexed { index, option ->
-            val isSelected = option.value == selected
-            val itemEnabled = enabled && option.enabled
-            val interaction = remember { MutableInteractionSource() }
-            val pressed by interaction.collectIsPressedAsState()
-            val isFirst = index == 0
-            val isLast = index == options.lastIndex
-
-            val targetStart = when {
-                pressed && itemEnabled -> 10.dp
-                isSelected -> 24.dp
-                isFirst -> 24.dp
-                else -> 8.dp
-            }
-            val targetEnd = when {
-                pressed && itemEnabled -> 10.dp
-                isSelected -> 24.dp
-                isLast -> 24.dp
-                else -> 8.dp
-            }
-            val startCorner by animateDpAsState(targetStart, motion.fastSpatialSpec(), label = "seg_start")
-            val endCorner by animateDpAsState(targetEnd, motion.fastSpatialSpec(), label = "seg_end")
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) scheme.secondaryContainer else restingBg,
-                animationSpec = motion.fastEffectsSpec(),
-                label = "seg_bg",
-            )
-            val fg by animateColorAsState(
-                targetValue = if (isSelected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                animationSpec = motion.fastEffectsSpec(),
-                label = "seg_fg",
-            )
-            val borderColor by animateColorAsState(
-                targetValue = if (isSelected) scheme.primary.copy(alpha = 0.35f)
-                else scheme.outlineVariant.copy(alpha = if (surfaces.isDark) 0.28f else 0.42f),
-                animationSpec = motion.fastEffectsSpec(),
-                label = "seg_border",
-            )
-            val shape = RoundedCornerShape(
-                topStart = startCorner,
-                bottomStart = startCorner,
-                topEnd = endCorner,
-                bottomEnd = endCorner,
-            )
-            val itemModifier = Modifier
-                .then(if (fillWidth) Modifier.weight(1f) else Modifier)
-                .heightIn(min = AppSpacing.minimumTouchTarget)
-                .clip(shape)
-                .selectable(
-                    selected = isSelected,
-                    enabled = itemEnabled,
-                    role = Role.RadioButton,
-                    interactionSource = interaction,
-                    indication = ripple(),
-                    onClick = { onSelect(option.value) },
-                )
-                .then(option.testTag?.let { Modifier.testTag(it) } ?: Modifier)
-
-            Surface(
-                modifier = itemModifier,
-                shape = shape,
-                color = bg.copy(alpha = if (itemEnabled) 1f else 0.55f),
-                contentColor = fg.copy(alpha = if (itemEnabled) 1f else 0.38f),
-                border = BorderStroke(1.dp, borderColor),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isSelected) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    } else if (option.icon != null) {
-                        Icon(option.icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                    Text(
-                        text = option.label,
-                        style = if (isSelected) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-        }
-    }
+    AppConnectedChoices(options, selected, onSelect, modifier, enabled, fillWidth, onCardSurface)
 }
 
 /** Chips keep selection semantics while only shape changes use the spatial motion scheme. */
@@ -681,11 +550,11 @@ fun ExpressiveSearchBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = if (focused) scheme.primary else scheme.onSurfaceVariant) },
+            leadingIcon = { Icon(AppSymbols.Search, contentDescription = null, tint = if (focused) scheme.primary else scheme.onSurfaceVariant) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     ExpressiveIconButton(onClick = { onQueryChange("") }, enabled = enabled) {
-                        Icon(Icons.Default.Close, contentDescription = clearDescription)
+                        Icon(AppSymbols.Close, contentDescription = clearDescription)
                     }
                 }
             },
@@ -786,7 +655,7 @@ fun ExpressiveNoticeCard(
     modifier: Modifier = Modifier,
     title: String? = null,
     emphasis: TonalEmphasis = TonalEmphasis.ERROR,
-    icon: ImageVector = Icons.Default.Info,
+    icon: ImageVector = AppSymbols.Info,
 ) {
     TonalCard(
         modifier = modifier.fillMaxWidth(),
@@ -860,7 +729,7 @@ fun SheetHeader(
             }
             Text(
                 title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             ExpressiveTonalIconButton(
@@ -868,7 +737,7 @@ fun SheetHeader(
                 enabled = dismissEnabled,
                 modifier = dismissTag?.let { Modifier.testTag(it) } ?: Modifier,
             ) {
-                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                Icon(AppSymbols.Close, contentDescription = stringResource(R.string.close))
             }
         }
         supporting?.let {
@@ -920,7 +789,7 @@ fun ConnectedGroup(modifier: Modifier = Modifier, content: @Composable ColumnSco
 /** For non-clickable collection rows with independent trailing actions (e.g. reorder handles). */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun connectedItemShape(index: Int, count: Int): Shape = ListItemDefaults.segmentedShapes(index, count).shape
+fun connectedItemShape(index: Int, count: Int): Shape = appSegmentShapes(index, count).shape
 
 /** Keep connected-row boundaries crisp against AppTheme.surfaces.canvas in both Light and Dark modes. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -937,7 +806,7 @@ internal fun ExpressiveLeadingIcon(icon: ImageVector, highlighted: Boolean = fal
     val fg = if (highlighted) scheme.onPrimary else scheme.primary
     Surface(
         modifier = Modifier.size(36.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(AppComponentRules.insetCorner(AppComponentRules.outerCorner, AppSpacing.content)),
         color = bg,
         contentColor = fg,
     ) {
@@ -962,7 +831,7 @@ fun ConnectedActionItem(
 ) {
     SegmentedListItem(
         onClick = onClick,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
+        shapes = appSegmentShapes(index, count),
         modifier = modifier.fillMaxWidth(),
         enabled = enabled,
         colors = connectedListItemColors(),
@@ -990,7 +859,7 @@ fun ConnectedChoiceItem(
     SegmentedListItem(
         selected = selected,
         onClick = onClick,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
+        shapes = appSegmentShapes(index, count),
         modifier = modifier.fillMaxWidth(),
         enabled = enabled,
         colors = connectedListItemColors(),
@@ -998,7 +867,7 @@ fun ConnectedChoiceItem(
         supportingContent = supporting?.let { { Text(it) } },
         trailingContent = { RadioButton(selected = selected, onClick = null, enabled = enabled) },
     ) {
-        Text(title, style = if (selected) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge)
+        Text(title, style = if (selected) MaterialTheme.typography.titleSmallEmphasized else MaterialTheme.typography.titleSmall)
     }
 }
 
@@ -1018,7 +887,7 @@ fun ConnectedSwitchItem(
     SegmentedListItem(
         checked = checked,
         onCheckedChange = onCheckedChange,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
+        shapes = appSegmentShapes(index, count),
         modifier = modifier.fillMaxWidth().semantics { role = Role.Switch },
         enabled = enabled,
         colors = connectedListItemColors(),
@@ -1042,7 +911,7 @@ fun ConnectedCustomItem(
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
     SegmentedListItem(
-        shapes = ListItemDefaults.segmentedShapes(index, count),
+        shapes = appSegmentShapes(index, count),
         modifier = modifier.fillMaxWidth(),
         colors = connectedListItemColors(),
         leadingContent = icon?.let { { ExpressiveLeadingIcon(it) } },
@@ -1115,7 +984,7 @@ fun ExpressiveAlertDialog(
         icon = icon,
         title = title,
         text = text,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = MaterialTheme.shapes.extraLargeIncreased,
         containerColor = AppTheme.surfaces.elevated,
     )
 }

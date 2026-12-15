@@ -2,13 +2,9 @@ package io.github.homura251.webshortcuts.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.Shapes
-import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -20,9 +16,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.homura251.webshortcuts.core.designsystem.motion.appMotionScheme
+import io.github.homura251.webshortcuts.core.designsystem.theme.AppShapes
+import io.github.homura251.webshortcuts.core.designsystem.theme.AppTypography
 
 /**
  * Unified tonal surface hierarchy for Material 3 Expressive.
@@ -72,44 +68,8 @@ object AppTheme {
         }
 }
 
-// Retain the Material scale and system font fallback (including CJK); emphasize hierarchy
-// through weight and display tracking while keeping sp scaling intact up to 200%.
-private val BaselineTypography = Typography()
-private val AppTypography = Typography(
-    displayLarge = BaselineTypography.displayLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-    displayMedium = BaselineTypography.displayMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-    displaySmall = BaselineTypography.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
-    headlineLarge = BaselineTypography.headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
-    headlineMedium = BaselineTypography.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-    headlineSmall = BaselineTypography.headlineSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.15).sp),
-    titleLarge = BaselineTypography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.15).sp),
-    titleMedium = BaselineTypography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-    titleSmall = BaselineTypography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    labelLarge = BaselineTypography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-    labelMedium = BaselineTypography.labelMedium.copy(fontWeight = FontWeight.Medium),
-)
-
-private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp),
-)
-
-/** Shared layout tokens; business screens compose components instead of choosing styling. */
-object AppSpacing {
-    val page = 20.dp
-    val section = 20.dp
-    val content = 16.dp
-    val compactCard = 12.dp
-    val related = 12.dp
-    val compact = 8.dp
-    val micro = 4.dp
-    val minimumTouchTarget = 48.dp
-    val contentMaxWidth = 760.dp
-    val editorMaxWidth = 640.dp
-}
+/** Compatibility for screens that use the existing theme package. */
+typealias AppSpacing = io.github.homura251.webshortcuts.core.designsystem.theme.AppSpacing
 
 @Composable
 fun WebShortcutsTheme(
@@ -128,7 +88,7 @@ fun WebShortcutsTheme(
     CompositionLocalProvider(LocalAppSurfaces provides surfaces) {
         MaterialExpressiveTheme(
             colorScheme = colors,
-            motionScheme = remember { MotionScheme.expressive() },
+            motionScheme = appMotionScheme(),
             typography = AppTypography,
             shapes = AppShapes,
             content = content,

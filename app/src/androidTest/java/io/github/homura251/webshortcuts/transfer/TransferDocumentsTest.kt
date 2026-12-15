@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.Intents.intending
@@ -57,11 +58,15 @@ class TransferDocumentsTest {
         openTransfer()
         compose.onNodeWithTag("choose_import").performClick()
         await("confirm_import")
-        compose.onNodeWithTag("confirm_import").performClick()
+        compose.onNodeWithTag("confirm_import").performScrollTo().performClick()
         await("transfer_result")
         compose.onNodeWithTag("transfer_result").assertTextContains("已新增 1 条收藏", substring = true)
         assertEquals("导入 <标题>", application.container.repository.bookmarks.value.single().title)
-        assertNull(application.container.repository.bookmarks.value.single().autoImagePath)
+        val library = application.container.repository.library.value
+        assertNull(library.bookmarks.single().autoImagePath)
+        assertTrue(library.tags.isEmpty())
+        assertEquals("example.test", library.folders.single().name)
+        assertEquals(library.folders.single().id, library.bookmarks.single().folderId)
         compose.onNodeWithText("完成").performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithTag("transfer_sheet").fetchSemanticsNodes().isEmpty() }
 
@@ -74,8 +79,11 @@ class TransferDocumentsTest {
             compose.onNodeWithTag("transfer_result").assertTextContains("已导出 1 条收藏", substring = true)
             val bytes = resolver.openInputStream(uri("export.$format"))!!.use { it.readBytes() }
             assertTrue(bytes.isNotEmpty())
-            if (format == "html") assertTrue(bytes.toString(Charsets.UTF_8).contains("导入 &lt;标题&gt;"))
-            else ZipInputStream(bytes.inputStream()).use { zip ->
+            if (format == "html") {
+                val html = bytes.toString(Charsets.UTF_8)
+                assertTrue(html.contains("导入 &lt;标题&gt;"))
+                assertTrue(html.contains("<H3>example.test</H3>"))
+            } else ZipInputStream(bytes.inputStream()).use { zip ->
                 val entries = mutableMapOf<String, String>()
                 while (true) {
                     val entry = zip.nextEntry ?: break
@@ -83,6 +91,7 @@ class TransferDocumentsTest {
                 }
                 assertNotNull(entries["manifest.json"]); assertNotNull(entries["appearance.json"])
                 assertTrue(entries.getValue("bookmarks.json").contains("导入 <标题>"))
+                assertTrue(entries.getValue("bookmarks.json").contains(library.folders.single().id))
             }
             compose.onNodeWithText("完成").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("transfer_sheet").fetchSemanticsNodes().isEmpty() }

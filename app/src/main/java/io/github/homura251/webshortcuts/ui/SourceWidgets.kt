@@ -11,16 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.shortcuts.BrowserCatalog
 import io.github.homura251.webshortcuts.shortcuts.BrowserOption
 import io.github.homura251.webshortcuts.ui.components.ConnectedActionItem
@@ -71,10 +62,10 @@ internal fun BrowserAndTagsSection(
                 title = browserLabel(packageName, browsers),
                 onClick = onChooseBrowser,
                 supporting = stringResource(R.string.browser_section_hint),
-                icon = Icons.Default.Language,
+                icon = AppSymbols.Language,
                 enabled = enabled,
                 modifier = Modifier.testTag("editor_browser"),
-                trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
+                trailingContent = { Icon(AppSymbols.OpenInNew, null) },
             )
             ConnectedActionItem(
                 index = 1,
@@ -82,10 +73,10 @@ internal fun BrowserAndTagsSection(
                 title = tagSummary,
                 onClick = onEditTags,
                 supporting = if (hasTags) stringResource(R.string.bookmark_tags) else null,
-                icon = Icons.AutoMirrored.Filled.Label,
+                icon = AppSymbols.Label,
                 enabled = enabled,
                 modifier = Modifier.testTag("editor_tags"),
-                trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                trailingContent = { Icon(AppSymbols.KeyboardArrowRight, null) },
             )
         }
     }
@@ -115,7 +106,7 @@ internal fun BrowserPicker(
                 stringResource(R.string.browser_picker_title),
                 onDismiss,
                 supporting = stringResource(R.string.browser_accounts_hint),
-                icon = Icons.Default.Language,
+                icon = AppSymbols.Language,
             )
             val missing = packageName != null && browsers.none { it.packageName == packageName }
             val count = browsers.size + 1 + if (missing) 1 else 0
@@ -127,7 +118,7 @@ internal fun BrowserPicker(
                     selected = packageName == null,
                     onClick = { onSelect(null); onDismiss() },
                     supporting = stringResource(R.string.browser_automatic_hint),
-                    icon = Icons.Default.Public,
+                    icon = AppSymbols.Public,
                     modifier = Modifier.testTag("browser_automatic"),
                 )
                 browsers.forEachIndexed { index, browser ->
@@ -140,7 +131,7 @@ internal fun BrowserPicker(
                         supporting = stringResource(
                             if (browser.supportsCustomTabs) R.string.browser_cct_hint else R.string.browser_external_hint
                         ),
-                        icon = Icons.Default.Language,
+                        icon = AppSymbols.Language,
                         modifier = Modifier.testTag("browser_${browser.packageName}"),
                     )
                 }
@@ -152,7 +143,7 @@ internal fun BrowserPicker(
                         selected = true,
                         onClick = {},
                         supporting = stringResource(R.string.browser_unavailable),
-                        icon = Icons.Default.WarningAmber,
+                        icon = AppSymbols.WarningAmber,
                         enabled = false,
                         modifier = Modifier.testTag("browser_unavailable"),
                     )
@@ -178,7 +169,7 @@ internal fun LocalDocumentSection(state: EditorUiState, onReplace: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(Icons.Default.Description, null, Modifier.size(32.dp))
+                Icon(AppSymbols.Description, null, Modifier.size(32.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         state.localDisplayName.orEmpty(),
@@ -189,14 +180,14 @@ internal fun LocalDocumentSection(state: EditorUiState, onReplace: () -> Unit) {
                     )
                     Text(stringResource(R.string.local_document_ready), style = MaterialTheme.typography.bodySmall)
                 }
-                Icon(Icons.Default.CheckCircle, null)
+                Icon(AppSymbols.CheckCircle, null)
             }
             Text(stringResource(R.string.local_document_hint), style = MaterialTheme.typography.bodyMedium)
             if (state.importingFile) {
                 ExpressiveLoading(label = stringResource(R.string.local_document_importing))
             } else {
                 ExpressiveTonalButton(onReplace, enabled = !state.saving, modifier = Modifier.testTag("replace_local_document")) {
-                    Icon(Icons.Default.FolderOpen, null, Modifier.size(20.dp))
+                    Icon(AppSymbols.FolderOpen, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.local_document_replace))
                 }

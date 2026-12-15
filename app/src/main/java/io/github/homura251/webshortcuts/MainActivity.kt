@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +33,7 @@ import io.github.homura251.webshortcuts.transfer.TransferViewModel
 import io.github.homura251.webshortcuts.ui.theme.WebShortcutsTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -68,6 +71,19 @@ class MainActivity : ComponentActivity() {
                         viewModel.messages.collect { snackbar.showSnackbar(it) }
                     }
                 }
+                LaunchedEffect(Unit) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        viewModel.organizationMessages.collectLatest { message ->
+                            snackbar.currentSnackbarData?.dismiss()
+                            val result = snackbar.showSnackbar(
+                                message.text, actionLabel = getString(R.string.touch_undo),
+                                withDismissAction = true, duration = SnackbarDuration.Long,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) viewModel.undoOrganization(message.token)
+                            else viewModel.dismissOrganizationMessage(message.token)
+                        }
+                    }
+                }
                 LaunchedEffect(transfer.phase, transfer.export?.token) {
                     val prepared = transfer.export
                     if (transfer.phase == TransferPhase.EXPORT_READY && prepared != null) {
@@ -81,6 +97,10 @@ class MainActivity : ComponentActivity() {
                 WebShortcutsApp(
                     state = state, iconResolver = container.iconResolver, snackbarHostState = snackbar,
                     onQueryChange = viewModel::setQuery, onAdd = { viewModel.add() }, onEdit = viewModel::edit,
+                    onPageChange = viewModel::setPage,
+                    onOpenFolder = viewModel::openFolder,
+                    onFolderQueryChange = viewModel::setFolderQuery,
+                    onNavigateBack = viewModel::navigateBack,
                     onOpen = { bookmark ->
                         val result = BookmarkWindows.open(this, bookmark)
                         if (!result.opened) viewModel.notify(result.message ?: "暂时无法打开此快捷方式")
@@ -99,7 +119,19 @@ class MainActivity : ComponentActivity() {
                     onAppearanceChange = { if (!container.transferGate.busy.value && state.reorder == null) themePreferences.update(it) },
                     sortActions = io.github.homura251.webshortcuts.ui.SortActions(
                         change = viewModel::setSorting, begin = viewModel::beginReorder, move = viewModel::moveReorder,
-                        save = viewModel::saveReorder, cancel = viewModel::cancelReorder),
+                        save = viewModel::saveReorder, cancel = viewModel::cancelReorder,
+                        beginDrag = viewModel::beginBookmarkDrag,
+                        beginFolderDrag = viewModel::beginFolderDrag),
+                    onMoveBookmarkToFolder = viewModel::moveBookmarkToFolder,
+                    onAddTagToBookmark = viewModel::addTagToBookmark,
+                    onToggleEditorTag = viewModel::toggleBookmarkEditorTag,
+                    onCreateFolderWithBookmark = viewModel::createFolderWithBookmark,
+                    folderActions = io.github.homura251.webshortcuts.ui.FolderActions(
+                        nameChange = viewModel::setNewFolderName,
+                        create = viewModel::createFolder, rename = viewModel::renameFolder, delete = viewModel::deleteFolder,
+                        moveSelected = viewModel::moveSelectedBookmarks, editorFolder = viewModel::setEditorFolderDestination,
+                        moveFolder = viewModel::moveFolder,
+                    ),
                     tagActions = TagActions(
                         filter = viewModel::setTagFilter, toggleFilter = viewModel::toggleTagFilter,
                         select = viewModel::select, selectAll = viewModel::selectAll, cancelSelection = viewModel::cancelSelection,
@@ -127,6 +159,8 @@ class MainActivity : ComponentActivity() {
                         catch (error: Exception) { transferViewModel.pickerFailed(error) }
                     }, onExport = transferViewModel::prepareExport, onModeChange = transferViewModel::setMode,
                     onRestoreAppearance = transferViewModel::setRestoreAppearance,
+                    onAutoGroup = transferViewModel::setAutoGroup,
+                    onDestinationFolder = transferViewModel::setDestinationFolder,
                     onCommit = transferViewModel::commitImport, onRetry = transferViewModel::restart,
                     onChooseDestination = transferViewModel::retryExportPicker)
             }
