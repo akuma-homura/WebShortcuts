@@ -7,6 +7,7 @@ import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.shortcuts.BrowserOption
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
@@ -188,8 +189,10 @@ data class EditorUiState(
     val localFileName: String? = null,
     val localDisplayName: String? = null,
     val importingFile: Boolean = false,
-    val folderId: String? = null,
+    val folderDestination: FolderDestination? = null,
     internal val folderChanged: Boolean = false,
 ) {
+    val folderId get() = (folderDestination as? FolderDestination.Existing)?.id
+    val newFolder get() = folderDestination as? FolderDestination.New
     val isLocal: Boolean get() = sourceType != BookmarkSourceType.WEB
 }

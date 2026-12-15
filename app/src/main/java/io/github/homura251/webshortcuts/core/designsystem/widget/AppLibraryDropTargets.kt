@@ -2,11 +2,12 @@ package io.github.homura251.webshortcuts.core.designsystem.widget
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +35,21 @@ import io.github.homura251.webshortcuts.ui.components.ExpressiveFilterChip
 import io.github.homura251.webshortcuts.ui.components.ExpressiveTonalIconButton
 import io.github.homura251.webshortcuts.ui.libraryDropTarget
 
+private sealed class QuickTarget(val key: String) {
+    class Folder(val folder: BookmarkFolder) : QuickTarget("folder:${folder.id}")
+    class Tag(val tag: BookmarkTag) : QuickTarget("tag:${tag.id}")
+    object Unfiled : QuickTarget("ungrouped")
+}
+
+/** Keep both kinds of target close to the start, even when only one catalog is very large. */
+private fun quickTargets(folders: List<BookmarkFolder>, tags: List<BookmarkTag>): List<QuickTarget> = buildList {
+    repeat(maxOf(folders.size, tags.size)) { index ->
+        folders.getOrNull(index)?.let { add(QuickTarget.Folder(it)) }
+        tags.getOrNull(index)?.let { add(QuickTarget.Tag(it)) }
+        if (index == 0 && folders.isNotEmpty()) add(QuickTarget.Unfiled)
+    }
+}
+
 /** A single row also works for a large import. The create target never scrolls away sideways. */
 @Composable
 internal fun AppLibraryDropTargets(
@@ -50,6 +66,7 @@ internal fun AppLibraryDropTargets(
     onCreateWithBookmark: (String) -> Unit,
 ) {
     val paths = remember(folders) { LibraryFolders.displayPaths(folders) }
+    val targets = remember(folders, tags) { quickTargets(folders, tags) }
     val scroll = rememberLazyListState()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val dragging = drag.draggedId != null
@@ -78,51 +95,61 @@ internal fun AppLibraryDropTargets(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            LazyRow(
-                modifier = Modifier.weight(1f).testTag("quick_drop_row")
-                    .onGloballyPositioned { drag.quickRow = it },
-                state = scroll,
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items(folders, key = { "folder:${it.id}" }) { folder ->
-                    val key = "quick-folder:${folder.id}"
-                    ExpressiveFilterChip(
-                        selected = drag.hoveredKey == key,
-                        onClick = { onOpenFolder(FolderRoute(folder.id)) },
-                        label = {
-                            Text(paths[folder.id].orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        leadingIcon = { Icon(AppSymbols.Folder, null) },
-                        enabled = enabled || dragging,
-                        modifier = Modifier.widthIn(max = AppSpacing.minimumTouchTarget * 4)
-                            .libraryDropTarget(drag, key) { id -> onMoveBookmark(id, folder.id) }
-                            .testTag("quick_drop_folder_${folder.id}"),
-                    )
-                }
-                items(tags, key = { "tag:${it.id}" }) { tag ->
-                    val key = "quick-tag:${tag.id}"
-                    ExpressiveFilterChip(
-                        selected = if (drag.draggedId != null) drag.hoveredKey == key else tag.id in selectedTags,
-                        onClick = { onFilterTag(tag.id) },
-                        label = { Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Icon(AppSymbols.Label, null) },
-                        enabled = enabled || dragging,
-                        modifier = Modifier.widthIn(max = AppSpacing.minimumTouchTarget * 4)
-                            .libraryDropTarget(drag, key) { id -> onAddTag(id, tag.id) }
-                            .testTag("quick_drop_tag_${tag.id}"),
-                    )
-                }
-                if (folders.isNotEmpty()) item(key = "ungrouped") {
-                    ExpressiveFilterChip(
-                        selected = drag.hoveredKey == "ungrouped",
-                        onClick = { onOpenFolder(FolderRoute()) },
-                        label = { Text(stringResource(R.string.folder_ungrouped)) },
-                        leadingIcon = { Icon(AppSymbols.FolderOpen, null) },
-                        enabled = enabled || dragging,
-                        modifier = Modifier.libraryDropTarget(drag, "ungrouped") { id -> onMoveBookmark(id, null) }
-                            .testTag("quick_drop_ungrouped"),
-                    )
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val chipLimit = AppSpacing.minimumTouchTarget * 4
+                // A long path must not push the first tag off a narrow screen.
+                val firstPairLimit = if (folders.isNotEmpty() && tags.isNotEmpty()) {
+                    ((maxWidth - AppSpacing.compact) / 2).coerceIn(AppSpacing.minimumTouchTarget, chipLimit)
+                } else chipLimit
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().testTag("quick_drop_row")
+                        .onGloballyPositioned { drag.quickRow = it },
+                    state = scroll,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    itemsIndexed(targets, key = { _, target -> target.key }) { index, target ->
+                        val chip = Modifier.widthIn(max = if (index < 2) firstPairLimit else chipLimit)
+                        when (target) {
+                            is QuickTarget.Folder -> {
+                                val id = target.folder.id
+                                val key = "quick-folder:$id"
+                                ExpressiveFilterChip(
+                                    selected = drag.hoveredKey == key,
+                                    onClick = { onOpenFolder(FolderRoute(id)) },
+                                    label = {
+                                        Text(paths[id].orEmpty(), maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                                    },
+                                    leadingIcon = { Icon(AppSymbols.Folder, null) },
+                                    enabled = enabled || dragging,
+                                    modifier = chip.libraryDropTarget(drag, key) { onMoveBookmark(it, id) }
+                                        .testTag("quick_drop_folder_$id"),
+                                )
+                            }
+                            is QuickTarget.Tag -> {
+                                val tag = target.tag
+                                val key = "quick-tag:${tag.id}"
+                                ExpressiveFilterChip(
+                                    selected = if (dragging) drag.hoveredKey == key else tag.id in selectedTags,
+                                    onClick = { onFilterTag(tag.id) },
+                                    label = { Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = { Icon(AppSymbols.Label, null) },
+                                    enabled = enabled || dragging,
+                                    modifier = chip.libraryDropTarget(drag, key) { onAddTag(it, tag.id) }
+                                        .testTag("quick_drop_tag_${tag.id}"),
+                                )
+                            }
+                            QuickTarget.Unfiled -> ExpressiveFilterChip(
+                                selected = drag.hoveredKey == target.key,
+                                onClick = { onOpenFolder(FolderRoute()) },
+                                label = { Text(stringResource(R.string.folder_ungrouped)) },
+                                leadingIcon = { Icon(AppSymbols.FolderOpen, null) },
+                                enabled = enabled || dragging,
+                                modifier = chip.libraryDropTarget(drag, target.key) { onMoveBookmark(it, null) }
+                                    .testTag("quick_drop_ungrouped"),
+                            )
+                        }
+                    }
                 }
             }
         }

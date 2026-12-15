@@ -9,6 +9,7 @@ import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.FolderSortField
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
@@ -192,6 +193,80 @@ class FolderNavigationViewModelTest {
         vm.undoOrganization(message.token)
         withTimeout(5000) { vm.state.first { !it.folderSaving } }
         assertEquals(item, repo.find(item.id))
+    }
+
+    @Test fun newBookmarkFolderAndTagsRemainDraftsUntilTheSameSaveAcrossRecreation() = runBlocking {
+        repo.replaceAll(LibrarySnapshot())
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        val target = FolderDestination.New("Reading")
+        vm.add()
+        vm.setEditorFolderDestination(target)
+        vm.dismissEditor()
+        assertFalse(saved.contains("draft.newFolder"))
+        assertEquals(LibrarySnapshot(), repo.library.value)
+
+        vm.add()
+        vm.setMode(IconSourceMode.GENERATED)
+        vm.setTitle("First")
+        vm.setUrl("https://example.test/")
+        vm.setEditorFolderDestination(target)
+        vm.editEditorTags()
+        vm.addDraftTag("Later")
+        vm.applyTagEditor()
+        val id = vm.state.value.editor!!.id
+        vm = launch(saved)
+        assertEquals(target, vm.state.value.editor!!.folderDestination)
+        assertEquals(listOf("Later"), vm.state.value.editor!!.newTagNames)
+        assertEquals(LibrarySnapshot(), repo.library.value)
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor == null } }
+        val library = repo.library.value
+        val committed = library.bookmarks.single()
+        assertEquals(id, committed.id)
+        assertEquals(library.folders.single().id, committed.folderId)
+        assertEquals(setOf(library.tags.single().id), committed.tagIds)
+        assertFalse(saved.contains("draft.newFolder"))
+        assertFalse(saved.contains("draft.newFolderParent"))
+    }
+
+    @Test fun failedFolderDraftKeepsItsNameAndLabelsThroughConflictDeletionAndRetry() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        val item = items.first()
+        val target = FolderDestination.New("Reading", work.id)
+        vm.edit(item)
+        vm.setEditorFolderDestination(target)
+        // A sibling created while the save is queued must not absorb this draft.
+        app.container.mutationMutex.lock()
+        try {
+            vm.save()
+            repo.createFolder("reading", work.id)
+        } finally { app.container.mutationMutex.unlock() }
+        withTimeout(5000) { vm.state.first { it.editor?.error != null } }
+        assertEquals(target, vm.state.value.editor!!.folderDestination)
+        assertEquals(item, repo.find(item.id))
+        store.clear()
+        repo.deleteFolder("work")
+        vm = launch(saved)
+        assertEquals(target, vm.state.value.editor!!.folderDestination)
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor?.error != null } }
+        assertEquals(item, repo.find(item.id))
+        assertEquals(target, vm.state.value.editor!!.folderDestination)
+        assertEquals(item.tagIds, vm.state.value.editor!!.tagIds)
+        assertFalse(repo.library.value.folders.any { it.name == target.name })
+        val latest = item.copy(title = "Concurrent edit", imageVersion = item.imageVersion + 1)
+        repo.save(latest)
+        vm.setEditorFolderDestination(target.copy(parentId = docs.id))
+        assertNull(vm.state.value.editor!!.error)
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor == null } }
+        val created = repo.library.value.folders.single { it.name == target.name }
+        assertEquals(docs.id, created.parentId)
+        val committed = repo.find(item.id)!!
+        assertEquals(latest.copy(folderId = created.id, updatedAt = committed.updatedAt), committed)
+        assertEquals(items.size, repo.library.value.bookmarks.size)
     }
 
     @Test fun anUndoPromptSurvivesCollectorRestartAndDismissalInvalidatesItsToken() = runBlocking {

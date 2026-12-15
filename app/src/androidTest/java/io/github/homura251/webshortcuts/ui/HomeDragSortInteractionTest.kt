@@ -140,12 +140,20 @@ class HomeDragSortInteractionTest {
         assertTrue(fixture.opened.isEmpty())
     }
 
-    @Test fun holdingWithoutMovingNeitherChangesTheOrderNorOpensTheWebsite() {
+    @Test fun holdingWithoutMovingSelectsOnceWithoutReorderingOrOpeningTheWebsite() {
         val fixture = show(sorting = LibrarySortPreferences())
         hold("site-2")
+        assertTrue(fixture.selections.isEmpty())
         release()
         assertEquals(listOf("site-0", "site-1", "site-2"), fixture.ids)
         assertEquals(BookmarkSortField.CREATED_AT, fixture.home.sorting.bookmarks)
+        assertEquals(listOf("site-2"), fixture.selections)
+        assertEquals(setOf("site-2"), fixture.home.selectedIds)
+        compose.onNodeWithTag("selection_bar").assertIsDisplayed()
+        listOf("batch_move_folder", "batch_add_tags", "batch_remove_tags").forEach { tag ->
+            compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        }
         assertEquals(0, fixture.commits)
         assertNull(fixture.home.reorder)
         assertTrue(fixture.opened.isEmpty())
@@ -204,6 +212,13 @@ class HomeDragSortInteractionTest {
                         onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                         onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
                         appearance = AppearancePreferences(layoutMode = layout), sortActions = fixture.actions,
+                        tagActions = TagActions(select = { item ->
+                            assertNull("End the hold before selecting", fixture.home.reorder)
+                            fixture.selections += item.id
+                            fixture.home = fixture.home.copy(
+                                selectionMode = true, selectedIds = fixture.home.selectedIds + item.id,
+                            )
+                        }),
                         onMoveBookmarkToFolder = { id, folderId ->
                             fixture.home = fixture.home.copy(bookmarks = fixture.home.bookmarks.map {
                                 if (it.id == id) it.copy(folderId = folderId) else it
@@ -222,9 +237,11 @@ class HomeDragSortInteractionTest {
     }
 
     private fun revealCard(id: String): Offset {
+        compose.waitForIdle()
         // Scroll only enough to expose the destination; aligning it at the top could hide the
         // source card. Use the full layout size because boundsInRoot clips a partially visible card.
         val collection = compose.onNodeWithTag("bookmark_collection")
+        collection.performScrollToNode(hasTestTag("bookmark_card_$id"))
         val viewport = collection.fetchSemanticsNode().boundsInRoot
         val target = compose.onNodeWithTag("bookmark_card_$id").fetchSemanticsNode()
         val scroll = (target.positionInRoot.y + target.size.height - viewport.bottom + 8f).coerceAtLeast(0f)
@@ -259,6 +276,7 @@ class HomeDragSortInteractionTest {
     private class Fixture(initial: HomeUiState) {
         var home by mutableStateOf(initial)
         val opened = mutableListOf<String>()
+        val selections = mutableListOf<String>()
         val startedOrders = mutableListOf<List<String>>()
         var commits = 0
         val ids: List<String> get() = home.bookmarks.map { it.id }

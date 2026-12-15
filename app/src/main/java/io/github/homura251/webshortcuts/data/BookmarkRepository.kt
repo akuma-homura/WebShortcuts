@@ -40,19 +40,28 @@ class BookmarkRepository(context: Context) {
         mutex.withLock { readFromDisk() }
     }
 
-    suspend fun save(item: BookmarkItem, changes: TagChanges? = null) = withContext(Dispatchers.IO) {
+    /** Resolve pending labels and a pending location inside the same atomic library write. */
+    suspend fun save(
+        item: BookmarkItem,
+        changes: TagChanges? = null,
+        newFolder: FolderDestination.New? = null,
+    ): BookmarkItem = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureAvailable()
-            val (tags, added) = LibraryTags.resolve(mutableLibrary.value.tags, changes ?: TagChanges())
+            val old = mutableLibrary.value
+            val (tags, added) = LibraryTags.resolve(old.tags, changes ?: TagChanges())
+            val created = newFolder?.let { BookmarkFolder(name = LibraryFolders.name(it.name), parentId = it.parentId) }
             val normalized = item.copy(title = item.title.trim(), url = normalizedUrl(item),
+                folderId = created?.id ?: item.folderId,
                 tagIds = if (changes == null) item.tagIds else (item.tagIds - changes.removeIds) + added)
             BookmarkCodec.validate(normalized)
-            val old = mutableLibrary.value.bookmarks
-            val index = old.indexOfFirst { it.id == normalized.id }
-            val updated = old.toMutableList().apply {
+            val index = old.bookmarks.indexOfFirst { it.id == normalized.id }
+            val updated = old.bookmarks.toMutableList().apply {
                 if (index < 0) add(0, normalized) else set(index, normalized)
             }
-            writeToDisk(mutableLibrary.value.copy(bookmarks = updated, tags = tags))
+            val folders = if (created == null) old.folders else old.folders + created
+            writeToDisk(old.copy(bookmarks = updated, tags = tags, folders = folders))
+            normalized
         }
     }
 

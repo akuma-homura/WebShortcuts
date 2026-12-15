@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.icons.IconProcessor
@@ -67,7 +68,7 @@ class FolderNavigationUiTest {
                             bookmarks = home.bookmarks.map { if (it.id in home.selectedIds) it.copy(folderId = target) else it },
                             selectionMode = false, selectedIds = emptySet(),
                         ) },
-                        editorFolder = { target -> home = home.copy(editor = home.editor?.copy(folderId = target, dirty = true)) },
+                        editorFolder = { target -> home = home.copy(editor = home.editor?.copy(folderDestination = target, dirty = true)) },
                     ),
                     onPageChange = { home = home.selectPage(it) },
                     onOpenFolder = { home = home.openFolder(it) },
@@ -215,7 +216,7 @@ class FolderNavigationUiTest {
     fun editorChoosesAFolderWithoutChangingItsLabelDraftOrSavedBookmark() {
         home = home.copy(editor = EditorUiState(
             id = "site-0", isNew = false, title = "Site 0", url = "https://site0.test/",
-            mode = IconSourceMode.GENERATED, folderId = "b", tagIds = setOf("topic-a"),
+            mode = IconSourceMode.GENERATED, folderDestination = FolderDestination.Existing("b"), tagIds = setOf("topic-a"),
         ))
         showHome()
         compose.onNodeWithTag("editor_folder").performScrollTo().performClick()
@@ -224,6 +225,49 @@ class FolderNavigationUiTest {
         assertEquals("c", home.editor?.folderId)
         assertEquals(setOf("topic-a"), home.editor?.tagIds)
         assertEquals("b", home.bookmarks.first().folderId)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h800dp")
+    fun firstBookmarkCanStageTheFirstFolderAndChangeItsMind() {
+        home = HomeUiState(loading = false, editor = EditorUiState(id = "first", isNew = true))
+        showHome()
+        compose.onNodeWithTag("editor_folder").performScrollTo().performClick()
+        compose.onNodeWithTag("editor_create_folder").assertTextContains("新建文件夹").performClick()
+        compose.onNodeWithTag("folder_create_parent").assertDoesNotExist()
+        compose.onNodeWithTag("folder_create_name").assertIsFocused().performTextInput("Personal")
+        compose.onNodeWithTag("folder_create_confirm").performClick()
+        compose.onNodeWithTag("editor_folder").assertTextContains("Personal（待新建）").performClick()
+        assertEquals(FolderDestination.New("Personal"), home.editor?.folderDestination)
+        compose.onNodeWithTag("folder_clear").performClick()
+        compose.onNodeWithTag("editor_folder").assertTextContains("未归档")
+        assertEquals(null, home.editor?.folderDestination)
+        assertEquals(emptyList<BookmarkFolder>(), home.folders)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h800dp")
+    fun editorRetainsTheNameWhileResolvingAConflictAndChangingParents() {
+        home = home.copy(
+            editor = EditorUiState(id = "site-0", isNew = false, tagIds = setOf("topic-a"),
+                folderDestination = FolderDestination.Existing("b")),
+            folders = folders + BookmarkFolder("child", "Read", "b"),
+        )
+        showHome()
+        compose.onNodeWithTag("editor_folder").performScrollTo().performClick()
+        compose.onNodeWithTag("editor_create_folder").performClick()
+        compose.onNodeWithTag("folder_create_name").performTextInput("read")
+        compose.onNodeWithTag("folder_create_error").assertTextContains("这里已有同名文件夹")
+        compose.onNodeWithTag("folder_create_confirm").assertIsNotEnabled()
+        compose.onNodeWithTag("folder_create_parent").assertTextContains("Docs").performScrollTo().performClick()
+        compose.onNodeWithTag("folder_clear").assertTextContains("顶层")
+        compose.onNodeWithTag("folder_select_a").performScrollTo().performClick()
+        compose.onNodeWithTag("folder_create_name").assertTextContains("read")
+        compose.onNodeWithTag("folder_create_confirm").performClick()
+        compose.onNodeWithTag("editor_folder").assertTextContains("Work / read（待新建）")
+        assertEquals(FolderDestination.New("read", "a"), home.editor?.folderDestination)
+        assertEquals(setOf("topic-a"), home.editor?.tagIds)
+        assertEquals(records, home.bookmarks)
     }
 
     // Robolectric can loop measuring a text field in a platform dialog above its default 320dp width.

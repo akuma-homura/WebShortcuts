@@ -17,6 +17,7 @@ import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.data.TagChanges
 import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.data.BookmarkSortField
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.FolderSortField
 import io.github.homura251.webshortcuts.data.TagSortField
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
@@ -229,7 +230,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
                             title = inferredTitle, mode = IconSourceMode.GENERATED, dirty = true,
                             sourceType = imported.sourceType, localFileName = imported.fileName,
                             localDisplayName = imported.displayName, tagIds = home.tagFilter.ids,
-                            folderId = home.activeFolder?.id))
+                            folderDestination = home.activeFolder?.id?.let { FolderDestination.Existing(it) }))
                     } else {
                         changeEditor { it.copy(sourceType = imported.sourceType, localFileName = imported.fileName,
                             localDisplayName = imported.displayName, importingFile = false, dirty = true, error = null) }
@@ -887,7 +888,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
         }
         val home = mutableState.value
         beginEditor(null, EditorUiState(id = UUID.randomUUID().toString(), isNew = true, title = title, url = url,
-            dirty = url.isNotBlank(), tagIds = home.tagFilter.ids, folderId = home.activeFolder?.id))
+            dirty = url.isNotBlank(), tagIds = home.tagFilter.ids,
+            folderDestination = home.activeFolder?.id?.let { FolderDestination.Existing(it) }))
         if (url.isNotBlank()) onUrlFocusLost()
     }
 
@@ -897,19 +899,25 @@ class MainViewModel(application: Application, private val savedState: SavedState
             id = item.id, isNew = false, title = item.title, url = item.url,
             mode = item.selectedIconSource, sourceLabel = item.iconDescription,
             hasCustomImage = item.customImagePath != null, cropRect = item.customCrop,
-            tagIds = item.tagIds, initialTagIds = item.tagIds, folderId = item.folderId,
+            tagIds = item.tagIds, initialTagIds = item.tagIds,
+            folderDestination = item.folderId?.let { FolderDestination.Existing(it) },
             browserPackage = item.browserPackage, sourceType = item.sourceType,
             localFileName = item.localFileName, localDisplayName = item.localDisplayName,
         ))
     }
 
-    fun setEditorFolder(folderId: String?) {
+    fun setEditorFolder(folderId: String?) =
+        setEditorFolderDestination(folderId?.let { FolderDestination.Existing(it) })
+
+    fun setEditorFolderDestination(destination: FolderDestination?) {
         val editor = mutableState.value.editor ?: return
         if (editor.saving || editor.importingFile || transferBlocked()) return
         val library = repository.library.value
-        if (!FolderRoute(folderId).existsIn(library.folders) || folderId == editor.folderId) return
-        val changed = folderId != library.bookmarks.firstOrNull { it.id == editor.id }?.folderId
-        changeEditor { it.copy(folderId = folderId, folderChanged = changed, dirty = true) }
+        if (destination == editor.folderDestination) return
+        if (destination is FolderDestination.Existing && library.folders.none { it.id == destination.id }) return
+        val current = library.bookmarks.firstOrNull { it.id == editor.id }?.folderId
+        val changed = destination != current?.let { FolderDestination.Existing(it) }
+        changeEditor { it.copy(folderDestination = destination, folderChanged = changed, dirty = true, error = null) }
     }
 
     fun toggleBookmarkEditorTag(tagId: String) {
@@ -921,11 +929,13 @@ class MainViewModel(application: Application, private val savedState: SavedState
         }
     }
 
-    // Keep unrelated edits from undoing a concurrent move. Discard a deleted destination.
+    // A pending folder keeps its name and parent even if the parent disappears. The user
+    // can choose a replacement without losing the draft or silently filing it at the root.
     private fun EditorUiState.withCurrentFolder(library: LibrarySnapshot): EditorUiState {
+        if (newFolder != null) return this
         if ((isNew || folderChanged) && FolderRoute(folderId).existsIn(library.folders)) return this
         val current = library.bookmarks.firstOrNull { it.id == id }?.folderId
-        return copy(folderId = current, folderChanged = false)
+        return copy(folderDestination = current?.let { FolderDestination.Existing(it) }, folderChanged = false)
     }
 
     private fun beginEditor(item: BookmarkItem?, editor: EditorUiState, loadCropSource: Boolean = true) {
@@ -1190,7 +1200,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
                     if (filingOnly) {
                         if (editor.folderChanged) {
                             repository.save(checkNotNull(latest).copy(folderId = editor.folderId,
-                                updatedAt = System.currentTimeMillis()), changes)
+                                updatedAt = System.currentTimeMillis()), changes, editor.newFolder)
                         } else repository.applyTags(setOf(editor.id), changes)
                         saved = true
                         synced = true
@@ -1221,11 +1231,11 @@ class MainViewModel(application: Application, private val savedState: SavedState
                         sourceType = editor.sourceType, localFileName = editor.localFileName,
                         localDisplayName = editor.localDisplayName,
                     )
-                    repository.save(item, changes)
+                    val committed = repository.save(item, changes, editor.newFolder)
                     saved = true
-                    if (continueAutomaticFetch && item.autoImagePath == null) backgroundFetch = item
-                    wasPinned = container.shortcutPublisher.isPinned(item.id)
-                    synced = if (wasPinned) try { container.shortcutPublisher.update(item) } catch (error: Exception) { rethrowCancellation(error); false } else true
+                    if (continueAutomaticFetch && committed.autoImagePath == null) backgroundFetch = committed
+                    wasPinned = container.shortcutPublisher.isPinned(committed.id)
+                    synced = if (wasPinned) try { container.shortcutPublisher.update(committed) } catch (error: Exception) { rethrowCancellation(error); false } else true
                     cleanUnusedIcons()
                 }
             } catch (error: Exception) {
@@ -1483,6 +1493,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
         savedState["draft.original"] = originalDraftName
         savedState["draft.tags"] = ArrayList(editor.tagIds)
         savedState["draft.folder"] = editor.folderId
+        savedState["draft.newFolder"] = editor.newFolder?.name
+        savedState["draft.newFolderParent"] = editor.newFolder?.parentId
         savedState["draft.folderChanged"] = editor.folderChanged
         savedState["draft.initialTags"] = ArrayList(editor.initialTagIds)
         savedState["draft.newTags"] = ArrayList(editor.newTagNames)
@@ -1507,6 +1519,9 @@ class MainViewModel(application: Application, private val savedState: SavedState
         val tagIds = if (savedState.contains("draft.tags")) savedState.get<ArrayList<String>>("draft.tags").orEmpty().intersect(knownTags) else previous?.tagIds.orEmpty()
         val initialTags = if (savedState.contains("draft.initialTags")) savedState.get<ArrayList<String>>("draft.initialTags").orEmpty().intersect(knownTags) else previous?.tagIds.orEmpty()
         val newTags = savedState.get<ArrayList<String>>("draft.newTags").orEmpty().toList()
+        val destination = savedState.get<String>("draft.newFolder")?.let {
+            FolderDestination.New(it, savedState["draft.newFolderParent"])
+        } ?: savedState.get<String>("draft.folder")?.let { FolderDestination.Existing(it) }
         val sourceType = runCatching { BookmarkSourceType.valueOf(savedState.get<String>("draft.sourceType") ?: previous?.sourceType?.name ?: "WEB") }.getOrDefault(BookmarkSourceType.WEB)
         beginEditor(previous, EditorUiState(id = id, isNew = isNew, title = title, url = url, mode = mode, dirty = dirty,
             hasCustomImage = previous?.customImagePath != null, cropRect = crop,
@@ -1514,7 +1529,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
             browserPackage = if (savedState.contains("draft.browser")) savedState["draft.browser"] else previous?.browserPackage,
             localFileName = savedState.get<String>("draft.localFile") ?: previous?.localFileName,
             localDisplayName = savedState.get<String>("draft.localName") ?: previous?.localDisplayName,
-            folderId = savedState["draft.folder"], folderChanged = savedState["draft.folderChanged"] ?: false,
+            folderDestination = destination, folderChanged = savedState["draft.folderChanged"] ?: false,
             tagIds = tagIds, initialTagIds = initialTags, newTagNames = newTags)
             .withCurrentFolder(repository.library.value), loadCropSource = false)
         customImage = drafts.read(customName)
@@ -1589,7 +1604,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
     }
     private companion object {
         val REORDER_KEYS = listOf("order.target", "order.base", "order.ids", "order.query", "order.tags", "order.untagged", "order.source", "order.folder")
-        val DRAFT_KEYS = listOf("draft.id", "draft.new", "draft.title", "draft.url", "draft.mode", "draft.dirty", "draft.custom", "draft.original", "draft.crop", "draft.tags", "draft.initialTags", "draft.newTags", "draft.browser", "draft.sourceType", "draft.localFile", "draft.localName", "draft.folder", "draft.folderChanged")
+        val DRAFT_KEYS = listOf("draft.id", "draft.new", "draft.title", "draft.url", "draft.mode", "draft.dirty", "draft.custom", "draft.original", "draft.crop", "draft.tags", "draft.initialTags", "draft.newTags", "draft.browser", "draft.sourceType", "draft.localFile", "draft.localName", "draft.folder", "draft.folderChanged", "draft.newFolder", "draft.newFolderParent")
         val TAG_SHEET_KEYS = listOf("tags.targets", "tags.mode", "tags.initial", "tags.selected", "tags.names", "tags.input", "tags.editor")
     }
 }

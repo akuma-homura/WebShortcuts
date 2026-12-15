@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.BookmarkTag
@@ -136,6 +137,35 @@ class HomeDragSortUiTest {
         assertEquals(listOf("site-0" to "tag"), fixture.addedTags)
         assertTrue(fixture.selected.isEmpty())
         assertEquals(0, fixture.saveCalls)
+    }
+
+    @Test fun narrowScreenKeepsTagsAndUnfiledNearTheStartOfALargeFolderCatalog() {
+        val fixture = show(
+            count = 1, widthDp = 320,
+            folders = List(300) { BookmarkFolder("folder-$it", "Long imported folder name $it") },
+            tags = List(3) { BookmarkTag("tag-$it", "Tag $it with a long label") },
+        )
+        val row = compose.onNodeWithTag("quick_drop_row")
+        val bounds = row.fetchSemanticsNode().boundsInRoot
+        val folder = compose.onNodeWithTag("quick_drop_folder_folder-0").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val tag = compose.onNodeWithTag("quick_drop_tag_tag-0").assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode()
+        assertTrue(folder.right <= tag.boundsInRoot.left)
+        assertTrue(tag.positionInRoot.x + tag.size.width <= bounds.right + 1f)
+        val target = tag.boundsInRoot.center
+        hold("site-0")
+        moveTo(target)
+        release()
+        assertEquals(listOf("site-0" to "tag-0"), fixture.addedTags)
+        assertEquals(0, fixture.saveCalls)
+        assertTrue(fixture.opened.isEmpty())
+        row.performScrollToIndex(2)
+        compose.onNodeWithTag("quick_drop_ungrouped").assertIsDisplayed()
+        row.performScrollToIndex(4)
+        compose.onNodeWithTag("quick_drop_tag_tag-1").assertIsDisplayed()
+        row.performScrollToIndex(6)
+        compose.onNodeWithTag("quick_drop_tag_tag-2").assertIsDisplayed()
     }
 
     @Test fun longListPinsDropTargetsOnlyWhileDragging() {
@@ -285,8 +315,11 @@ class HomeDragSortUiTest {
         tags: List<BookmarkTag> = emptyList(),
         filter: TagFilter = TagFilter(),
         widthDp: Int = 360,
+        folders: List<BookmarkFolder> = emptyList(),
     ): Fixture {
-        val fixture = Fixture(HomeUiState(loading = false, bookmarks = items, tags = tags, tagFilter = filter, sorting = sorting))
+        val fixture = Fixture(HomeUiState(
+            loading = false, bookmarks = items, tags = tags, folders = folders, tagFilter = filter, sorting = sorting,
+        ))
         compose.setContent {
             WebShortcutsTheme(dynamicColor = false) {
                 Box(Modifier.requiredSize(widthDp.dp, 640.dp)) {

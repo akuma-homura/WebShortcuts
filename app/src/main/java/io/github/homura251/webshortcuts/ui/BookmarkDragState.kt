@@ -102,12 +102,22 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
         val id = draggedId ?: return
         hoveredKey = dropKey()
         if (hoveredKey != null || !layoutReady()) return
-        val target = reorderTarget() ?: return
-        if (target.key == id) return
-        val from = ids.indexOf(id)
-        val to = ids.indexOf(target.key)
+        val to = reorderIndex(ids.size) ?: return
+        moveToSlot(id, ids, to)
+    }
+
+    private fun reorderIndex(size: Int): Int? {
+        val target = reorderTarget() ?: return null
+        // Bookmarks are the collection's trailing items. A physical slot stays meaningful
+        // when a move updated the draft but the next layout has not placed its new keys yet.
+        val start = grid.layoutInfo.totalItemsCount - size
+        return (target.index - start).takeIf { it in 0 until size }
+    }
+
+    private fun moveToSlot(id: String, order: List<String>, to: Int) {
+        val from = order.indexOf(id)
         if (from < 0 || to < 0 || from == to) return
-        pendingOrder = ids.toMutableList().apply { add(to, removeAt(from)) }
+        pendingOrder = order.toMutableList().apply { add(to, removeAt(from)) }
         // Keep the viewport in place instead of following the moved first item's stable key.
         grid.requestScrollToItem(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
         actions.move(id, to)
@@ -147,12 +157,19 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
             return
         }
         val target = dropTargets[dropKey()]
+        val order = pendingOrder ?: ids
+        val slot = if (target == null) reorderIndex(order.size) else null
         when {
             target != null -> {
                 actions.cancel()
                 target.drop(id)
             }
-            reorderTarget() != null && (pendingOrder ?: ids) != initialOrder -> actions.save()
+            slot != null -> {
+                // The final pointer event may arrive before Compose renders the last preview.
+                // Commit the actual release slot, including a rapid return to the starting slot.
+                moveToSlot(id, order, slot)
+                if ((pendingOrder ?: ids) != initialOrder) actions.save() else actions.cancel()
+            }
             else -> actions.cancel()
         }
     }

@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
                     folderActions = io.github.homura251.webshortcuts.ui.FolderActions(
                         nameChange = viewModel::setNewFolderName,
                         create = viewModel::createFolder, rename = viewModel::renameFolder, delete = viewModel::deleteFolder,
-                        moveSelected = viewModel::moveSelectedBookmarks, editorFolder = viewModel::setEditorFolder,
+                        moveSelected = viewModel::moveSelectedBookmarks, editorFolder = viewModel::setEditorFolderDestination,
                         moveFolder = viewModel::moveFolder,
                     ),
                     tagActions = TagActions(

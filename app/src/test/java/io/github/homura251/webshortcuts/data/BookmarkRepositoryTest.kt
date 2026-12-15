@@ -57,6 +57,29 @@ class BookmarkRepositoryTest {
         assertEquals(32, reopened.bookmarks.value.size)
     }
 
+    @Test fun `folder and labels commit with the bookmark or leave both catalogs intact`() = runTest {
+        val repository = BookmarkRepository(context)
+        val parent = repository.createFolder("Work")
+        val existing = repository.createFolder("Reading", parent.id)
+        val item = BookmarkItem(title = "Example", url = "https://example.com/")
+        val tags = TagChanges(newNames = listOf("Later"))
+        val before = repository.library.value
+        val bytes = metadata.readBytes()
+        for (target in listOf(FolderDestination.New(" reading ", parent.id), FolderDestination.New("New", "gone"))) {
+            assertTrue(runCatching { repository.save(item, tags, target) }.isFailure)
+            assertEquals(before, repository.library.value)
+            assertTrue(bytes.contentEquals(metadata.readBytes()))
+        }
+        val committed = repository.save(item, tags, FolderDestination.New(" Reading ", existing.id))
+        val reloaded = BookmarkRepository(context).librarySnapshot()
+        assertEquals(committed, reloaded.bookmarks.single())
+        val created = reloaded.folders.single { it.parentId == existing.id }
+        assertEquals("Reading", created.name)
+        assertEquals(item.id, committed.id)
+        assertEquals(created.id, committed.folderId)
+        assertEquals(setOf(reloaded.tags.single().id), committed.tagIds)
+    }
+
     @Test fun `corrupt data remains intact and write is rejected rather than overwriting with empty state`() = runTest {
         val original = "{broken JSON with important data"
         metadata.writeText(original)

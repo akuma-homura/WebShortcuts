@@ -119,7 +119,7 @@ internal fun BookmarkEditor(
     onBrowserChange: (String?) -> Unit = {},
     onImportLocal: () -> Unit = {},
     folders: List<BookmarkFolder> = emptyList(),
-    onFolderChange: (String?) -> Unit = {},
+    onFolderChange: (FolderDestination?) -> Unit = {},
     onToggleTag: (String) -> Unit = {},
 ) {
     val folderPaths = remember(folders) { LibraryFolders.displayPaths(folders) }
@@ -238,7 +238,6 @@ internal fun BookmarkEditor(
                             .padding(horizontal = AppSpacing.content, vertical = AppSpacing.compact),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        // 1. Website / Document Details Card
                         TonalCard(modifier = Modifier.fillMaxWidth()) {
                             SectionHeader(stringResource(if (state.isLocal) R.string.local_document_details else R.string.website_details))
                             if (!state.isLocal) {
@@ -282,7 +281,17 @@ internal fun BookmarkEditor(
                             )
                         }
 
-                        // 2. Unified Icon Studio Card (Preview Stage + Mask Controls + Source Mode + Framing)
+                        AppBookmarkOrganization(
+                            location = state.folderLabel(folderPaths),
+                            tags = tags,
+                            selectedTagIds = state.tagIds,
+                            newTagNames = state.newTagNames,
+                            onChooseFolder = { focusManager.clearFocus(); showFolderPicker = true },
+                            onToggleTag = onToggleTag,
+                            onEditTags = { focusManager.clearFocus(); onEditTags() },
+                            enabled = !state.saving && !state.importingFile,
+                        )
+
                         IconStudioCard(
                             state = state,
                             round = roundPreview,
@@ -306,18 +315,6 @@ internal fun BookmarkEditor(
                             )
                         }
                         if (state.error != null) ErrorNotice(state.error)
-
-                        AppBookmarkOrganization(
-                            location = state.folderId?.let { folderPaths[it] }
-                                ?: stringResource(R.string.folder_ungrouped),
-                            tags = tags,
-                            selectedTagIds = state.tagIds,
-                            newTagNames = state.newTagNames,
-                            onChooseFolder = { focusManager.clearFocus(); showFolderPicker = true },
-                            onToggleTag = onToggleTag,
-                            onEditTags = onEditTags,
-                            enabled = !state.saving && !state.importingFile,
-                        )
 
                         if (state.isLocal) {
                             LocalDocumentSection(state, onImportLocal)
@@ -353,10 +350,10 @@ internal fun BookmarkEditor(
         }
         if (showFolderPicker) AppFolderPicker(
             title = stringResource(R.string.folder_choose), folders = folders,
-            selected = state.folderId?.let { FolderDestination.Existing(it) },
+            selected = state.folderDestination, forEditor = true,
             busy = state.saving || state.importingFile,
             onSelect = { destination ->
-                onFolderChange((destination as? FolderDestination.Existing)?.id)
+                onFolderChange(destination)
                 showFolderPicker = false
             },
             onDismiss = { showFolderPicker = false },

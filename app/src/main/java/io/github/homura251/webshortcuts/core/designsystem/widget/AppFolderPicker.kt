@@ -72,7 +72,12 @@ internal fun AppEmptyFolder(name: String, ungrouped: Boolean = false) {
     )
 }
 
-/** One directory ID, independent of the bookmark's many labels. New import folders stay staged. */
+// Never turn a clipped draft into a valid name after recreation.
+private val FolderInputSaver = Saver<String, String>(
+    save = { it.takeIf { value -> value.length <= 256 } }, restore = { it },
+)
+
+/** Editor and import choices stay staged until their respective save or import commits. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AppFolderPicker(
@@ -92,11 +97,21 @@ internal fun AppFolderPicker(
     busy: Boolean = false,
     mixedSelection: Boolean = false,
     movingFolderId: String? = null,
+    forEditor: Boolean = false,
 ) {
-    // Keep IME composition intact and never turn a clipped draft into a valid name.
-    var query by rememberSaveable(stateSaver = Saver<String, String>(
-        save = { it.takeIf { value -> value.length <= 256 } }, restore = { it },
-    )) { mutableStateOf("") }
+    var query by rememberSaveable(stateSaver = FolderInputSaver) { mutableStateOf("") }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    val pending = selected as? FolderDestination.New
+    val selectedId = (selected as? FolderDestination.Existing)?.id
+    // Only one sheet or dialog above the editor. Returning from parent selection keeps the name.
+    if (forEditor && creating) {
+        EditorFolderDraft(
+            folders = folders, initialName = pending?.name ?: query,
+            initialParentId = pending?.parentId ?: selectedId, busy = busy,
+            onSelect = onSelect, onDismiss = { creating = false },
+        )
+        return
+    }
     var composing by remember { mutableStateOf(false) }
     val availableHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val paths = remember(folders) { LibraryFolders.displayPaths(folders) }
@@ -111,14 +126,13 @@ internal fun AppFolderPicker(
         val excluded = moveOptions?.forbidden.orEmpty()
         folders.filter { it.id in ids && it.id !in excluded }
     }
-    val selectedId = (selected as? FolderDestination.Existing)?.id
     fun unavailableReason(parentId: String?): Int? = when {
         moveOptions == null -> null
         parentId == moveOptions.source.parentId -> R.string.folder_move_current
         moveOptions.hasNameConflict(parentId) -> R.string.folder_move_conflict
         else -> null
     }
-    val staged = (selected as? FolderDestination.New)?.takeIf { allowCreate && it.name.contains(query.trim(), true) }
+    val staged = pending?.takeIf { allowCreate && it.name.contains(query.trim(), true) }
     val rootNames = remember(folders) { folders.filter { it.parentId == null }.mapTo(hashSetOf()) { LibraryFolders.key(it.name) } }
     val candidate = if (allowCreate && query.isNotBlank()) runCatching { LibraryFolders.name(query) }.getOrNull() else null
     val invalid = allowCreate && query.isNotBlank() && candidate == null
@@ -142,12 +156,22 @@ internal fun AppFolderPicker(
                 SheetHeader(title, dismiss, icon = AppSymbols.Folder, dismissTag = "folder_cancel", dismissEnabled = !busy,
                     modifier = Modifier.padding(bottom = AppSpacing.related))
             }
-            item {
+            if (!forEditor || folders.isNotEmpty()) item {
                 TagSearchInput(
                     value = query, onChange = { query = it }, busy = busy,
                     label = stringResource(if (allowCreate) R.string.folder_search_create else R.string.folder_search),
                     modifier = Modifier.fillMaxWidth().padding(bottom = AppSpacing.related).testTag("folder_search"),
                     onComposingChange = { composing = it }, error = invalid,
+                )
+            }
+            if (forEditor) item {
+                ConnectedActionItem(
+                    index = 0, count = 1,
+                    title = stringResource(if (pending == null) R.string.folder_add else R.string.editor_folder_edit),
+                    supporting = pending?.name ?: stringResource(R.string.editor_folder_create_hint),
+                    icon = AppSymbols.CreateNewFolder,
+                    onClick = { creating = true }, enabled = !busy && !composing,
+                    modifier = Modifier.testTag("editor_create_folder").padding(bottom = AppSpacing.related),
                 )
             }
             if (invalid || error != null) item {
@@ -182,7 +206,7 @@ internal fun AppFolderPicker(
                         onClick = { onSelect(null) }, modifier = Modifier.testTag("folder_clear"),
                     )
                 }
-                item {
+                if (clearLabel == null) item {
                     Text(
                         stringResource(when {
                             movingFolderId != null -> R.string.folder_move_hint
@@ -224,4 +248,53 @@ internal fun AppFolderPicker(
             }
         }
     }
+}
+
+@Composable
+private fun EditorFolderDraft(
+    folders: List<BookmarkFolder>,
+    initialName: String,
+    initialParentId: String?,
+    busy: Boolean,
+    onSelect: (FolderDestination.New) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by rememberSaveable(stateSaver = FolderInputSaver) { mutableStateOf(initialName) }
+    var parentId by rememberSaveable { mutableStateOf(initialParentId) }
+    var choosingParent by rememberSaveable { mutableStateOf(false) }
+    if (choosingParent) {
+        AppFolderPicker(
+            title = stringResource(R.string.editor_folder_parent), folders = folders,
+            selected = parentId?.let { FolderDestination.Existing(it) },
+            clearLabel = stringResource(R.string.folder_move_top), busy = busy,
+            onSelect = {
+                parentId = (it as? FolderDestination.Existing)?.id
+                choosingParent = false
+            },
+            onDismiss = { choosingParent = false },
+        )
+        return
+    }
+    val paths = remember(folders) { LibraryFolders.displayPaths(folders) }
+    val parent = parentId
+    val siblingNames = remember(folders, parent) {
+        LibraryFolders.children(folders, parent).mapTo(hashSetOf()) { LibraryFolders.key(it.name) }
+    }
+    val error = when {
+        parent != null && parent !in paths -> stringResource(R.string.editor_folder_parent_required)
+        LibraryFolders.key(name.trim()) in siblingNames -> stringResource(R.string.folder_move_conflict)
+        else -> null
+    }
+    AppCreateFolderDialog(
+        name = name, onNameChange = { name = it }, busy = busy, error = error,
+        parentLabel = when {
+            parent != null -> paths[parent] ?: stringResource(R.string.editor_folder_parent_deleted)
+            folders.isNotEmpty() -> stringResource(R.string.folder_move_top)
+            else -> null
+        },
+        onChooseParent = { choosingParent = true },
+        confirmLabel = stringResource(R.string.editor_folder_select), confirmEnabled = error == null,
+        onConfirm = { onSelect(FolderDestination.New(name.trim(), parent)) },
+        onDismiss = onDismiss,
+    )
 }

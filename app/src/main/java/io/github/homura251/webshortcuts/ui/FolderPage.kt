@@ -2,8 +2,11 @@ package io.github.homura251.webshortcuts.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.res.stringResource
+import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderIndex
 import io.github.homura251.webshortcuts.data.BookmarkFolder
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 
 data class FolderActions(
@@ -12,9 +15,16 @@ data class FolderActions(
     val rename: (String, String) -> Unit = { _, _ -> },
     val delete: (String) -> Unit = {},
     val moveSelected: (String?) -> Unit = {},
-    val editorFolder: (String?) -> Unit = {},
+    val editorFolder: (FolderDestination?) -> Unit = {},
     val moveFolder: (String, String?) -> Unit = { _, _ -> },
 )
+
+@Composable
+internal fun EditorUiState.folderLabel(paths: Map<String, String>): String {
+    val pending = newFolder ?: return folderId?.let { paths[it] } ?: stringResource(R.string.folder_ungrouped)
+    val parent = pending.parentId?.let { paths[it] ?: stringResource(R.string.editor_folder_parent_deleted) }
+    return stringResource(R.string.editor_folder_pending, listOfNotNull(parent, pending.name).joinToString(" / "))
+}
 
 @Composable
 internal fun FolderPage(

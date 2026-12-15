@@ -274,9 +274,12 @@ internal fun AppCreateFolderDialog(
     onDismiss: () -> Unit,
     title: String? = null,
     confirmLabel: String? = null,
+    parentLabel: String? = null,
+    onChooseParent: (() -> Unit)? = null,
+    confirmEnabled: Boolean = true,
 ) {
     val invalid = name.isNotBlank() && runCatching { LibraryFolders.name(name) }.isFailure
-    val canConfirm = !busy && name.isNotBlank() && !invalid
+    val canConfirm = confirmEnabled && !busy && name.isNotBlank() && !invalid
     val message = if (invalid) stringResource(R.string.folder_invalid_name) else error
     ExpressiveAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -311,6 +314,13 @@ internal fun AppCreateFolderDialog(
                         modifier = Modifier.testTag("folder_create_error"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (parentLabel != null && onChooseParent != null) {
+                    AppFolderDestination(
+                        title = parentLabel, supporting = stringResource(R.string.editor_folder_parent),
+                        onClick = onChooseParent, enabled = !busy,
+                        modifier = Modifier.testTag("folder_create_parent"),
                     )
                 }
             }
