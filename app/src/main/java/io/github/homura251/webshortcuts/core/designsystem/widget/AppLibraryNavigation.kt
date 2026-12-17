@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -80,6 +81,7 @@ internal fun AppLibraryTopBar(
     actions: @Composable RowScope.() -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
     enabled: Boolean = true,
+    trail: (@Composable () -> Unit)? = null,
 ) {
     val surfaces = AppTheme.surfaces
     val colors = TopAppBarDefaults.topAppBarColors(
@@ -109,29 +111,32 @@ internal fun AppLibraryTopBar(
             }
         }
     }
-    if (scrollBehavior.isPinned) {
-        TopAppBar(
-            title = heading,
-            subtitle = {
-                if (selectionCount == null && subtitle != null &&
-                    LocalDensity.current.fontScale < AppComponentRules.wrapChoicesAtFontScale) {
-                    Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            },
-            navigationIcon = navigation,
-            actions = actions,
-            colors = colors,
-            scrollBehavior = scrollBehavior,
-        )
-    } else {
-        LargeFlexibleTopAppBar(
-            title = heading,
-            subtitle = subtitle?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-            navigationIcon = navigation,
-            actions = actions,
-            colors = colors,
-            scrollBehavior = scrollBehavior,
-        )
+    Column {
+        if (scrollBehavior.isPinned) {
+            TopAppBar(
+                title = heading,
+                subtitle = {
+                    if (selectionCount == null && subtitle != null &&
+                        LocalDensity.current.fontScale < AppComponentRules.wrapChoicesAtFontScale) {
+                        Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                navigationIcon = navigation,
+                actions = actions,
+                colors = colors,
+                scrollBehavior = scrollBehavior,
+            )
+        } else {
+            LargeFlexibleTopAppBar(
+                title = heading,
+                subtitle = subtitle?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                navigationIcon = navigation,
+                actions = actions,
+                colors = colors,
+                scrollBehavior = scrollBehavior,
+            )
+        }
+        trail?.invoke()
     }
 }
 
@@ -143,7 +148,6 @@ internal fun AppLibraryBar(
     onBookmarks: () -> Unit,
     onFolders: () -> Unit,
     onAdd: (() -> Unit)?,
-    onManage: (() -> Unit)? = null,
     addFolder: Boolean = false,
 ) {
     val focus = LocalFocusManager.current
@@ -158,7 +162,7 @@ internal fun AppLibraryBar(
         // On a short viewport let the keyboard and search results share the available space.
         if (imeVisible && maxHeight < AppSpacing.minimumTouchTarget * 7) return@BoxWithConstraints
 
-        val action = onAdd ?: onManage
+        val action = onAdd
         val actionSize = 56.dp
         val actionWidth = if (action == null) 0.dp else actionSize + AppSpacing.related
         val tabWidth = ((maxWidth - actionWidth - AppSpacing.content) / 2)
@@ -219,10 +223,8 @@ internal fun AppLibraryBar(
                 }
             }
             if (action != null) {
-                val manage = onAdd == null
                 val scheme = MaterialTheme.colorScheme
                 val description = when {
-                    manage -> R.string.folder_manage_title
                     addFolder -> R.string.folder_add
                     else -> R.string.add_site
                 }
@@ -234,13 +236,13 @@ internal fun AppLibraryBar(
                         }
                     },
                     modifier = Modifier.size(actionSize)
-                        .testTag(if (manage) "folder_manage" else if (addFolder) "add_folder" else "add_bookmark")
+                        .testTag(if (addFolder) "add_folder" else "add_bookmark")
                         .semantics { if (!enabled) disabled() },
                     containerColor = if (enabled) scheme.primaryFixed else scheme.surfaceContainerHighest,
                     contentColor = if (enabled) scheme.onPrimaryFixed else scheme.onSurfaceVariant,
                 ) {
                     Icon(
-                        if (manage) AppSymbols.Edit else if (addFolder) AppSymbols.CreateNewFolder else AppSymbols.Add,
+                        if (addFolder) AppSymbols.CreateNewFolder else AppSymbols.Add,
                         contentDescription = stringResource(description),
                     )
                 }

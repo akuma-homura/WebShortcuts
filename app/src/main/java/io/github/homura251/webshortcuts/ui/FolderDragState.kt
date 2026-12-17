@@ -50,15 +50,44 @@ internal class FolderDestinations(folders: List<BookmarkFolder>, val source: Boo
     }
 }
 
+/** Only expose real sibling moves. Filtered results may interleave different branches. */
+internal data class SiblingSlots(val previous: Int? = null, val next: Int? = null)
+
+internal fun siblingSlots(folders: List<BookmarkFolder>, shown: List<String>): Map<String, SiblingSlots> {
+    if (shown.isEmpty()) return emptyMap()
+    val byId = folders.associateBy { it.id }
+    val previous = mutableMapOf<String?, Int>()
+    return buildMap {
+        shown.forEachIndexed { index, id ->
+            val item = byId[id] ?: return@forEachIndexed
+            val before = previous.put(item.parentId, index)
+            put(id, SiblingSlots(previous = before))
+            if (before != null) put(shown[before], getValue(shown[before]).copy(next = index))
+        }
+    }
+}
+
 internal class FolderDragState(scrollable: ScrollableState) : LibraryDragState(scrollable) {
     var folders = emptyList<BookmarkFolder>()
     var onMove: (String, String?) -> Unit = { _, _ -> }
+    var onLongPress: (String) -> Unit = {}
+    var siblings by mutableStateOf<Map<String, SiblingSlots>>(emptyMap())
+    var header: LayoutCoordinates? = null
     val rows = mutableMapOf<String, LayoutCoordinates>()
     val destinations = mutableMapOf<FolderDrop.Move, LayoutCoordinates>()
     var options by mutableStateOf<FolderDestinations?>(null)
         private set
     var drop by mutableStateOf<FolderDrop?>(null)
         private set
+
+    fun moveAccessibly(id: String, up: Boolean): Boolean {
+        val slots = siblings[id] ?: return false
+        val target = (if (up) slots.previous else slots.next) ?: return false
+        if (!canStart || id !in ids || !actions.beginFolderDrag(ids)) return false
+        actions.move(id, target)
+        actions.save()
+        return true
+    }
 
     override fun sourceAt(point: Offset): String? {
         val root = rootPoint(point) ?: return null
@@ -69,8 +98,9 @@ internal class FolderDragState(scrollable: ScrollableState) : LibraryDragState(s
 
     override fun begin(id: String, point: Offset): Boolean {
         val source = folders.firstOrNull { it.id == id } ?: return false
-        if (!actions.beginFolderDrag(ids)) return false
-        options = FolderDestinations(folders, source)
+        // A menu does not require an editable order. Consume the hold even when the draft
+        // cannot start; a failed pickup must never fall through to a one-tap navigation.
+        options = if (actions.beginFolderDrag(ids)) FolderDestinations(folders, source) else null
         return true
     }
 
@@ -81,6 +111,7 @@ internal class FolderDragState(scrollable: ScrollableState) : LibraryDragState(s
             bounds.isAttached && bounds.boundsInRoot().contains(root)
         }
         if (destination != null) return options.move(destination.key.parentId)
+        if (header?.takeIf { it.isAttached }?.boundsInRoot()?.contains(root) == true) return null
         val anchor = sourceAt(pointer) ?: return null
         val row = rows[anchor] ?: return null
         // Use the full row height even if one edge is clipped by the scrolling viewport.
@@ -90,13 +121,26 @@ internal class FolderDragState(scrollable: ScrollableState) : LibraryDragState(s
 
     override fun preview() { drop = resolve() }
 
+    override fun scrollStart(): Float {
+        val top = coordinates?.takeIf { it.isAttached }?.boundsInRoot()?.top ?: return 0f
+        val bounds = header?.takeIf { it.isAttached }?.boundsInRoot() ?: return 0f
+        return if (bounds.top <= top + 1f) (bounds.bottom - top).coerceAtLeast(0f) else 0f
+    }
+
     override suspend fun scrollTargets(edge: Float, distance: Float): Boolean {
         val root = rootPoint() ?: return true
         return destinations.values.any { it.isAttached && it.boundsInRoot().contains(root) }
     }
 
     override fun release(id: String) {
-        val target = if (moved && ids == initialOrder) resolve() else null
+        if (!moved) {
+            // A sticky header can shift under a stationary finger. Keep the original picked ID.
+            if (options != null) actions.cancel()
+            if (options != null || canStart) onLongPress(id)
+            return
+        }
+        if (options == null) return
+        val target = if (ids == initialOrder) resolve() else null
         when (target) {
             is FolderDrop.Insert -> {
                 actions.move(id, target.index)
@@ -125,13 +169,17 @@ internal fun rememberFolderDragState(
     draft: ReorderUiState?,
     actions: SortActions,
     onMove: (String, String?) -> Unit,
+    directory: DirectoryActions = DirectoryActions(),
 ): FolderDragState {
     val drag = remember(scrollable) { FolderDragState(scrollable) }
     val ids = remember(displayed) { displayed.map { it.id } }
+    val siblings = remember(folders, ids) { siblingSlots(folders, ids) }
     SideEffect {
         if (drag.draggedId != null && drag.folders != folders) drag.finish(released = false)
         drag.folders = folders
+        drag.siblings = siblings
         drag.onMove = onMove
+        drag.onLongPress = directory.showFolderMenu
     }
     BindLibraryDrag(drag, ids, enabled && ids.isNotEmpty(), draft, actions)
     return drag

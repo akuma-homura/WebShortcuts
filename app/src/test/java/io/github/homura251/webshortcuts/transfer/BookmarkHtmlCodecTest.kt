@@ -9,7 +9,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BookmarkHtmlCodecTest {
-    @Test fun folderGroupsPreserveValidLinksWhileInvalidSchemesAndDuplicatesAreCounted() {
+    @Test fun distinctTitlesAndPlacementsSurviveWhileInvalidSchemesAreCounted() {
         val result = parse("""<DT><H3>Folder</H3><DL><p>
             <DT><A HREF="HTTPS://EXAMPLE.COM:443">First</A>
             <DT><A HREF="https://example.com/">Duplicate</A>
@@ -17,11 +17,12 @@ class BookmarkHtmlCodecTest {
             <DT><A HREF="javascript:alert(1)">Script</A>
             <DT><A HREF="file:///private/file">File</A>
             <DT><A HREF="relative/path">Relative</A></DL>""")
-        assertEquals(listOf("First", "独立页面"), result.items.map { it.title })
-        assertEquals(1, result.duplicateCount)
+        assertEquals(listOf("First", "Duplicate", "独立页面"), result.items.map { it.title })
+        assertEquals(0, result.duplicateCount)
         assertEquals(3, result.invalidCount)
         assertEquals("https://example.com/", result.items.first().url)
-        assertEquals(2, result.items.map { it.id }.toSet().size)
+        assertEquals(3, result.items.map { it.id }.toSet().size)
+        assertEquals(result.items.map { it.id }, result.entries.map { it.bookmarkId })
         assertTrue(result.items.all { it.autoImagePath == null && it.lastFetchedAt == null })
         assertEquals(listOf("Folder"), result.folders.map { it.name })
         assertTrue(result.tags.isEmpty())
@@ -61,19 +62,22 @@ class BookmarkHtmlCodecTest {
         assertEquals("root.test", folderPath(result, "Root"))
     }
 
-    @Test fun duplicateUrlsPreserveTheFirstValidBookmarkAndItsSingleFolder() {
+    @Test fun duplicateLinksInOneOrSeveralFoldersKeepEveryOccurrenceAndDistinctTitles() {
         val result = parse("""
             <DT><H3>Work</H3><DL><DT><A HREF='https://example.com/' ADD_DATE='7'>First</A></DL>
-            <DT><H3>Reference</H3><DL><DT><A HREF='HTTPS://EXAMPLE.COM:443'>Other title</A></DL>
-            <DT><H3>work</H3><DL><DT><A HREF='https://example.com/'>Again</A></DL>
+            <DT><H3>Reference</H3><DL><DT><A HREF='HTTPS://EXAMPLE.COM:443'>First</A></DL>
+            <DT><H3>work</H3><DL><DT><A HREF='https://example.com/'>First</A></DL>
             <DT><A HREF='https://example.com/'>Root duplicate</A>
         """)
-        assertEquals(1, result.items.size)
-        assertEquals(3, result.duplicateCount)
-        assertEquals("First", result.items.single().title)
-        assertEquals(7000, result.items.single().createdAt)
+        assertEquals(listOf("First", "Root duplicate"), result.items.map { it.title })
+        assertEquals(0, result.duplicateCount)
+        assertEquals(7000, result.items.first().createdAt)
         assertEquals("Work", folderPath(result, "First"))
-        assertEquals(1, result.folders.size)
+        assertEquals(listOf("Work", "Reference", "example.com"), result.folders.map { it.name })
+        val placements = result.entries.filter { it.bookmarkId == result.items.first().id }
+        assertEquals(listOf("Work", "Reference", "Work"), placements.map { LibraryFolders.path(result.folders, it.folderId!!) })
+        assertEquals(listOf(0, 0, 1), placements.map { it.sortOrder })
+        assertEquals(4, result.entries.map { it.entryId }.toSet().size)
     }
 
     @Test fun rootLinksUseNormalizedHostsWithSubdomainsAndPrivateAddressesPreserved() {
@@ -110,14 +114,18 @@ class BookmarkHtmlCodecTest {
         assertEquals("Parent", folderPath(result, "Good"))
     }
 
-    @Test fun duplicateUrlsDoNotCreateThousandsOfFolders() {
+    @Test fun folderOverflowKeepsRepeatedPlacementsSoGroupingCanBeDisabledInPreview() {
         val result = parse((0..2000).joinToString("") {
             "<DT><H3>Group $it</H3><DL><DT><A HREF='https://example.com/'>Site</A></DL>"
         })
         assertEquals(1, result.items.size)
-        assertEquals(2000, result.duplicateCount)
-        assertEquals("Group 0", result.folders.single().name)
-        assertEquals(result.folders.single().id, result.items.single().folderId)
+        assertEquals(2001, result.entries.size)
+        assertEquals(2001, result.folders.size)
+        val source = PreparedImport("html", TransferFormat.BOOKMARKS_HTML, result, emptyMap())
+        val flat = source.plan(io.github.homura251.webshortcuts.data.LibrarySnapshot(), ImportMode.MERGE, false, null)
+        assertTrue(flat.folders.isEmpty())
+        assertEquals((0..2000).toList(), flat.entries.map { it.sortOrder })
+        BookmarkCodec.validate(flat.library)
         assertTrue(result.items.single().tagIds.isEmpty())
     }
 

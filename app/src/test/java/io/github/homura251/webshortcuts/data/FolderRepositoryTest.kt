@@ -129,7 +129,8 @@ class FolderRepositoryTest {
     }
 
     @Test fun batchDropUndoRestoresDistinctLocationsWithoutOverwritingNewEditsOrMovingUnchangedItems() = runBlocking {
-        repo.replaceAll(original.copy(bookmarks = listOf(first, second.copy(folderId = null), third)))
+        // Construct the legacy fixture with its new placements instead of retaining the old entries.
+        repo.replaceAll(LibrarySnapshot(listOf(first, second.copy(folderId = null), third), original.tags, original.folders))
         val ids = setOf(first.id, second.id, third.id)
         val change = checkNotNull(repo.moveBookmarksWithUndo(ids, other.id))
         assertEquals(2, change.count)

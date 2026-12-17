@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ internal abstract class LibraryDragState(val scrollable: ScrollableState) {
     var moved by mutableStateOf(false)
         private set
     var coordinates: LayoutCoordinates? = null
+    var spring by mutableStateOf<ExpandedFolderArea?>(null)
     var ids: List<String> = emptyList()
     var canStart = false
     var actions = SortActions()
@@ -73,14 +75,16 @@ internal abstract class LibraryDragState(val scrollable: ScrollableState) {
         if (draggedId == null || point == pointer) return
         pointer = point
         if ((point - start).getDistance() >= touchSlop) moved = true
-        if (moved) preview()
+        if (moved && spring?.track(rootPoint()) != true) preview()
     }
 
     protected open fun scrollStart(): Float = 0f
     protected open suspend fun scrollTargets(edge: Float, distance: Float): Boolean = false
 
     suspend fun scrollAtEdge(edge: Float, maxDistance: Float) {
-        if (!moved || rootPoint() == null || scrollTargets(edge, maxDistance)) return
+        if (!moved) return
+        val point = rootPoint() ?: return
+        if (spring?.scrollUnder(point, edge, maxDistance) == true || scrollTargets(edge, maxDistance)) return
         val size = coordinates?.size ?: return
         val top = scrollStart()
         val delta = edgeScrollFraction(pointer.y - top, size.height - top, edge) * maxDistance
@@ -91,7 +95,19 @@ internal abstract class LibraryDragState(val scrollable: ScrollableState) {
     fun finish(released: Boolean) {
         val id = draggedId ?: return
         try {
-            if (released && id in ids && rootPoint() != null) release(id) else actions.cancel()
+            val point = rootPoint()
+            val panel = spring
+            when {
+                !released || id !in ids || point == null -> actions.cancel()
+                // The expanded tree overlays the same pointer owner. Never commit a stale slot
+                // behind a gap or a new destination being placed in the floating row.
+                moved && panel != null && panel.track(point) -> {
+                    val parent = panel.hovered
+                    actions.cancel()
+                    if (parent != null) panel.drop(id, parent)
+                }
+                else -> release(id)
+            }
         } finally {
             clear()
         }
@@ -101,6 +117,7 @@ internal abstract class LibraryDragState(val scrollable: ScrollableState) {
         draggedId = null
         moved = false
         initialOrder = emptyList()
+        spring = null
         reset()
     }
 }
@@ -182,3 +199,39 @@ internal fun Modifier.libraryDragGestures(drag: LibraryDragState): Modifier =
             }
         }
     }
+
+/** Observe only unclaimed background touches. Let inputs, rows and normal scrolling win. */
+@Composable
+internal fun Modifier.directoryBlankMenu(
+    folders: FolderDragState,
+    bookmarks: BookmarkDragState?,
+    directory: DirectoryActions?,
+): Modifier {
+    if (directory == null) return this
+    val current by rememberUpdatedState(directory)
+    val haptic = LocalHapticFeedback.current
+    return pointerInput(folders, bookmarks) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true)
+            if (folders.sourceAt(down.position) != null || bookmarks?.sourceAt(down.position) != null) {
+                return@awaitEachGesture
+            }
+            val hold = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            if (hold.id != down.id || currentEvent.changes.size != 1 ||
+                (hold.position - down.position).getDistance() > viewConfiguration.touchSlop ||
+                folders.draggedId != null || bookmarks?.draggedId != null) return@awaitEachGesture
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed ||
+                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                change.consume()
+                if (!change.pressed) {
+                    current.showMenu()
+                    break
+                }
+            }
+        }
+    }
+}

@@ -5,4 +5,14 @@
     <string name="folder_move_hint">点选新位置即可移动整个文件夹。子文件夹、收藏和标签都会保留。</string>
     <string name="folder_move_current">当前位置</string>
     <string name="folder_move_conflict">这里已有同名文件夹</string>
+    <string name="directory_menu">目录操作</string>
+    <string name="directory_root">全部文件夹</string>
+    <string name="directory_root_action">返回全部文件夹</string>
+    <string name="directory_path">完整路径</string>
+    <string name="directory_expand_path">查看完整路径</string>
+    <string name="directory_open">打开</string>
+    <string name="directory_new_bookmark">新建收藏</string>
+    <string name="directory_cut">剪切</string>
+    <string name="directory_paste">粘贴到此处</string>
+    <string name="directory_delete">删除文件夹</string>
 </resources>

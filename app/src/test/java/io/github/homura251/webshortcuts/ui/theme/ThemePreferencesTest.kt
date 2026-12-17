@@ -20,8 +20,9 @@ class ThemePreferencesTest {
         context.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test fun firstRunUsesSystemModeDynamicColorEmeraldAndList() {
+    @Test fun firstRunUsesSystemModeDynamicColorEmeraldAndGrid() {
         assertEquals(AppearancePreferences(), ThemePreferences(context).state.value)
+        assertEquals(LayoutMode.GRID, ThemePreferences(context).state.value.layoutMode)
     }
 
     @Test fun allOptionsSurviveRecreationWithoutResettingOtherChoices() {

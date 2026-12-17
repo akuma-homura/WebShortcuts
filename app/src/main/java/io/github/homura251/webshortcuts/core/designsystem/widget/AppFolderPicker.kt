@@ -93,7 +93,6 @@ internal fun AppFolderPicker(
     ungroupedCount: Int? = null,
     clearLabel: String? = null,
     clearCount: Int? = null,
-    onManage: (() -> Unit)? = null,
     busy: Boolean = false,
     mixedSelection: Boolean = false,
     movingFolderId: String? = null,
@@ -217,13 +216,6 @@ internal fun AppFolderPicker(
                         modifier = Modifier.padding(vertical = AppSpacing.related),
                     )
                 }
-            }
-            if (onManage != null) item {
-                ConnectedActionItem(
-                    index = 0, count = 1, title = stringResource(R.string.folder_manage),
-                    icon = AppSymbols.Folder, onClick = onManage, enabled = !busy,
-                    modifier = Modifier.testTag("folder_manage").padding(bottom = AppSpacing.related),
-                )
             }
             if (staged != null) item {
                 ConnectedChoiceItem(

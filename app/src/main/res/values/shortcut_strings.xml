@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_copy_address">复制网址</string>
+    <string name="shortcut_copy">复制快捷方式</string>
+    <string name="shortcut_cut">剪切</string>
+    <string name="shortcut_duplicate">创建独立副本</string>
+    <string name="shortcut_remove">移除当前快捷方式</string>
+    <string name="shortcut_remove_selected">移除所选快捷方式</string>
+    <string name="shortcut_move">移动到文件夹…</string>
+    <string name="shortcut_add_to">添加到文件夹…</string>
+    <string name="shortcut_select">多选</string>
+    <string name="shortcut_batch">整理 %1$d 项</string>
+    <string name="shortcut_more">更多</string>
+    <string name="shortcut_count_cut">已剪切 %1$d 项</string>
+    <string name="shortcut_count_copy">已复制 %1$d 项</string>
+    <string name="shortcut_paste_here">粘贴到此处</string>
+    <string name="shortcut_paste_unfiled">粘贴到未归档</string>
+    <string name="shortcut_pick_target">选择目录</string>
+    <string name="shortcut_delete_impact">将删除此收藏及其全部 %1$d 个目录快捷方式、已保存的图标和本地网页。桌面快捷方式会停用，其他同网址的独立收藏不受影响。</string>
+    <string name="multiple_locations">多个快捷方式，请在对应目录中移动</string>
+    <string name="shortcut_long_press">长按显示操作，按住拖动整理</string>
+    <string name="shortcut_clip_failed">未能复制网址，请重试</string>
+    <string name="shortcut_clip_done">已复制网址</string>
+</resources>

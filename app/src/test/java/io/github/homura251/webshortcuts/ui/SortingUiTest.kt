@@ -171,6 +171,91 @@ class SortingUiTest {
         assertEquals("site-0", home.reorder!!.orderedIds.first())
     }
 
+    @Test fun repeatedFolderShortcutsHaveIndependentActionsAndManualSlotsButOneDrawerItem() {
+        val owner = items.first()
+        val route = FolderRoute("work")
+        val keys = listOf("first", "second")
+        var home by mutableStateOf(HomeUiState(
+            loading = false, bookmarks = listOf(owner), folders = listOf(BookmarkFolder("work", "Work")),
+            page = HomePage.FOLDERS, folder = route, sorting = LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL),
+            entries = keys.mapIndexed { index, key -> BookmarkEntry(key, owner.id, route.id, index) },
+        ))
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            WebShortcutsTheme(dynamicColor = false) {
+                if (home.reorder != null) ReorderContent(home, SortActions(), resolver)
+                else BookmarkCollection(
+                    home, resolver, LayoutMode.GRID, {}, {}, {}, { opened += it.id }, {}, {}, {}, {}, {}, {},
+                    shortcuts = ShortcutActions(selectEntry = { key ->
+                        home = home.copy(selectionMode = true, selectedIds = setOf(key))
+                    }),
+                )
+            }
+        }
+        keys.forEach { compose.onNodeWithTag("bookmark_card_$it").performScrollTo().performClick() }
+        assertEquals(listOf(owner.id, owner.id), opened)
+        compose.onNodeWithTag("bookmark_card_second").performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("select_bookmark_second").performScrollTo().performClick()
+        compose.onNodeWithTag("bookmark_card_first").assertIsNotSelected()
+        compose.onNodeWithTag("bookmark_card_second").assertIsSelected()
+        assertEquals(setOf("second"), home.selectedIds)
+        compose.runOnIdle {
+            home = home.copy(
+                selectionMode = false, selectedIds = emptySet(),
+                bookmarks = listOf(owner.copy(title = "Renamed")),
+                reorder = ReorderUiState(OrderTarget.BOOKMARKS, keys, keys.reversed(), folder = route),
+            )
+        }
+        compose.onAllNodesWithText("Renamed").assertCountEquals(2)
+        val second = compose.onNodeWithTag("reorder_row_second").fetchSemanticsNode().boundsInRoot
+        val first = compose.onNodeWithTag("reorder_row_first").fetchSemanticsNode().boundsInRoot
+        assertTrue(second.top < first.top)
+        compose.runOnIdle { home = home.copy(page = HomePage.BOOKMARKS, folder = null, reorder = null) }
+        compose.onNodeWithTag("bookmark_card_${owner.id}").assertIsDisplayed()
+        compose.onAllNodesWithText("Renamed").assertCountEquals(1)
+    }
+
+    @Test fun slidingTheSectionRailSeeksBothLayoutsWithoutOpeningOrReorderingBookmarks() {
+        val records = listOf("阿里", "Beta", "Milan", "中国").flatMapIndexed { group, name ->
+            List(12) { slot -> items[slot].copy(id = "g$group-$slot", title = "$name $slot") }
+        }
+        var layout by mutableStateOf(LayoutMode.GRID)
+        var home by mutableStateOf(HomeUiState(
+            loading = false, bookmarks = records,
+            sorting = LibrarySortPreferences(bookmarks = BookmarkSortField.TITLE, bookmarkDirection = SortDirection.ASCENDING),
+        ))
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            WebShortcutsTheme(dynamicColor = false) {
+                Column(Modifier.requiredSize(360.dp, 560.dp)) {
+                    BookmarkCollection(home, resolver, layout,
+                        {}, {}, { layout = it }, { opened += it.id }, {}, {}, {}, {}, {}, {})
+                }
+            }
+        }
+        val rail = compose.onNodeWithTag("launcher_index").assertWidthIsAtLeast(48.dp)
+        rail.performTouchInput { down(Offset(center.x, height * 0.1f)) }
+        compose.onNodeWithTag("launcher_index_preview").assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_g0-0").assertIsDisplayed()
+        rail.performTouchInput { moveTo(Offset(center.x, height * 0.6f)) }
+        compose.onNodeWithTag("bookmark_card_g2-0").assertIsDisplayed()
+        rail.performTouchInput { moveTo(Offset(center.x, height * 0.9f)) }
+        compose.onNodeWithTag("bookmark_card_g3-0").assertIsDisplayed()
+        compose.onNodeWithText("Z").assertIsDisplayed()
+        rail.performTouchInput { up() }
+        compose.onNodeWithTag("launcher_index_preview").assertDoesNotExist()
+        compose.runOnIdle { layout = LayoutMode.LIST }
+        rail.performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(1f)) }
+        compose.onNodeWithTag("bookmark_card_g1-0").assertIsDisplayed()
+        rail.performTouchInput { click(Offset(center.x, height * 0.1f)) }
+        compose.onNodeWithTag("bookmark_card_g0-0").assertIsDisplayed()
+        compose.runOnIdle { home = home.copy(sorting = home.sorting.copy(bookmarks = BookmarkSortField.MANUAL)) }
+        rail.assertDoesNotExist()
+        assertTrue(opened.isEmpty())
+        assertEquals(records, home.bookmarks)
+        assertNull(home.reorder)
+    }
+
     @Test fun listAndGridUseTheSameAutomaticOrderAndSortingIsLockedDuringSelection() {
         var layout by mutableStateOf(LayoutMode.LIST)
         var home by mutableStateOf(HomeUiState(loading = false, bookmarks = items.take(3)))

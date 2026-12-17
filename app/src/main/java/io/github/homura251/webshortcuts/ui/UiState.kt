@@ -3,6 +3,9 @@ package io.github.homura251.webshortcuts.ui
 import android.graphics.Bitmap
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkEntry
+import io.github.homura251.webshortcuts.data.LibraryEntries
+import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.shortcuts.BrowserOption
 import io.github.homura251.webshortcuts.data.IconSourceMode
@@ -50,7 +53,16 @@ data class HomeUiState(
     // Keep only the inactive views here, including the last detail when back at the directory.
     internal val savedBookmarks: BookmarkScope? = null,
     internal val savedFolder: BookmarkScope? = null,
+    val entries: List<BookmarkEntry> = LibraryEntries.migrate(bookmarks),
+    val clipboard: LibraryClipboard? = null,
 ) {
+    internal val library get() = LibrarySnapshot(bookmarks, tags, folders, entries)
+    /** Selection keys identify a particular shortcut inside a directory, never its shared owner. */
+    internal fun ownerIds(rowIds: Set<String>): Set<String> = if (inFolder) {
+        entries.asSequence().filter { it.folderId == folder?.id && it.entryId in rowIds }
+            .map { it.bookmarkId }.toSet()
+    } else rowIds
+
     val inFolder get() = page == HomePage.FOLDERS && folder != null
     val folderIndex get() = page == HomePage.FOLDERS && folder == null
     val activeFolder get() = folder.takeIf { inFolder }
@@ -191,6 +203,9 @@ data class EditorUiState(
     val importingFile: Boolean = false,
     val folderDestination: FolderDestination? = null,
     internal val folderChanged: Boolean = false,
+    /** Set only when the edit was opened from one specific shortcut. */
+    val entryId: String? = null,
+    val multipleLocations: Boolean = false,
 ) {
     val folderId get() = (folderDestination as? FolderDestination.Existing)?.id
     val newFolder get() = folderDestination as? FolderDestination.New

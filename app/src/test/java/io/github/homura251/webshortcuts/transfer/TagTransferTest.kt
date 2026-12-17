@@ -55,7 +55,11 @@ class TagTransferTest {
         val backup = File(context.cacheDir, "transfers/${zip.token}/export.zip")
         val html = manager.prepareExport(TransferFormat.BOOKMARKS_HTML, token()) {}
         val htmlText = File(context.cacheDir, "transfers/${html.token}/export.html").readText()
-        assertTrue(htmlText.indexOf("Zebra") < htmlText.indexOf("Local"))
+        // The unfiled directory and homepage have different manual order.
+        assertTrue(htmlText.indexOf("Local") < htmlText.indexOf("Zebra"))
+        val parsed = BookmarkHtmlCodec.decode(htmlText.toByteArray())
+        assertEquals(listOf("Zebra", "Local"), parsed.items.map { it.title })
+        assertEquals(listOf(item.id, second.id), parsed.entries.map { it.bookmarkId })
         repo.replaceAll(LibrarySnapshot())
         val localPreference = LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL, tags = TagSortField.MANUAL)
         container.sortPreferences.update(localPreference)
@@ -146,6 +150,24 @@ class TagTransferTest {
         assertEquals(7, repo.find(item.id)!!.imageVersion)
     }
 
+    @Test fun firstDirectoryPlacementDoesNotReactivateADisabledDesktopShortcut() = runBlocking {
+        val folder = BookmarkFolder("new", "Reference")
+        repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag), entries = emptyList()))
+        Shadows.shadowOf(context.getSystemService(ShortcutManager::class.java)).setIsRequestPinShortcutSupported(true)
+        assertTrue(container.shortcutPublisher.pin(item))
+        container.shortcutPublisher.disable(item.id)
+        val source = LibrarySnapshot(listOf(item.copy(folderId = folder.id)), listOf(localTag), listOf(folder))
+        val t = token()
+        val preview = manager.prepareImport(Uri.fromFile(archive(source)), t) {}
+        assertEquals(0, preview.newCount)
+        assertEquals(1, preview.newEntryCount)
+        manager.commitImport(t, ImportMode.MERGE, false) {}
+        assertEquals(source, BookmarkRepository(context).librarySnapshot())
+        val disabled = ReflectionHelpers.getStaticField<Map<String, android.content.pm.ShortcutInfo>>(
+            ShadowShortcutManager::class.java, "disabledPinnedShortcuts")
+        assertTrue(item.id in disabled)
+    }
+
     @Test fun htmlMergeCreatesRealFoldersAndKeepsLocalContentAndExistingAssociations() = runBlocking {
         repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag)))
         val html = File(context.cacheDir, "browser.html").apply {
@@ -160,9 +182,10 @@ class TagTransferTest {
         assertEquals(0, preview.tagUpdatedCount)
         assertEquals(1, preview.newFolderCount)
         val result = manager.commitImport(t, ImportMode.MERGE, false) {}
-        assertEquals(1, result.imported)
+        assertEquals(2, result.imported)
+        assertEquals(2, result.addedEntries)
         assertEquals(0, result.tagUpdatedBookmarks)
-        assertEquals(1, result.skippedDuplicates)
+        assertEquals(0, result.skippedDuplicates)
         val folder = repo.library.value.folders.single { it.name == "Folder" }
         assertEquals(item, repo.find(item.id))
         assertEquals(listOf(localTag), repo.library.value.tags)
@@ -246,20 +269,21 @@ class TagTransferTest {
         }
         val t = token()
         val preview = manager.prepareImport(Uri.fromFile(html), t) {}
-        assertEquals(0, preview.newCount)
-        assertEquals(2, preview.duplicateCount)
+        assertEquals(2, preview.newCount)
+        assertEquals(0, preview.duplicateCount)
         assertEquals(0, preview.newTagCount)
         assertEquals(0, preview.tagUpdatedCount)
-        assertEquals(0, preview.newFolderCount)
-        assertTrue(preview.groupNames.isEmpty())
+        assertEquals(2, preview.newFolderCount)
+        assertEquals(listOf("Projects", "Reference"), preview.groupNames)
         val result = manager.commitImport(t, ImportMode.MERGE, false) {}
-        assertEquals(0, result.imported)
+        assertEquals(2, result.imported)
         assertEquals(0, result.addedTags)
         assertEquals(0, result.tagUpdatedBookmarks)
-        assertEquals(2, result.skippedDuplicates)
+        assertEquals(0, result.skippedDuplicates)
         assertEquals(listOf(localTag, projects), repo.library.value.tags)
-        assertEquals(listOf(folder), repo.library.value.folders)
-        assertEquals(listOf(first, second), repo.library.value.bookmarks)
+        assertEquals(listOf("Personal", "Projects", "Reference"), repo.library.value.folders.map { it.name })
+        assertEquals(listOf(first, second), repo.library.value.bookmarks.takeLast(2))
+        assertTrue(repo.library.value.bookmarks.take(2).all { it.browserPackage == null && it.tagIds.isEmpty() })
 
         val committed = repo.library.value
         val file = File(context.filesDir, "bookmarks.json")
@@ -296,8 +320,8 @@ class TagTransferTest {
         assertEquals(0, flat.newTagCount)
         assertEquals(0, flat.tagUpdatedCount)
         val result = manager.commitImport(t, ImportMode.MERGE, false, autoGroup = false) {}
-        assertEquals(1, result.imported)
-        assertEquals(1, result.skippedDuplicates)
+        assertEquals(2, result.imported)
+        assertEquals(0, result.skippedDuplicates)
         assertEquals(0, result.addedTags)
         assertEquals(0, result.tagUpdatedBookmarks)
         assertEquals(item, repo.find(item.id))
@@ -368,19 +392,27 @@ class TagTransferTest {
         val t = token()
         val grouped = manager.prepareImport(Uri.fromFile(html), t, destinationFolder = FolderDestination.New("Work")) {}
         assertEquals(1, grouped.mergedTagCount)
-        assertEquals(600, grouped.duplicateCount)
-        assertEquals(599, grouped.sourceDuplicates)
+        assertEquals(0, grouped.duplicateCount)
+        assertEquals(600, grouped.newEntryCount)
+        assertEquals(1, grouped.newCount)
+        assertEquals(0, grouped.sourceDuplicates)
         assertEquals(0, grouped.tagUpdatedCount)
-        assertEquals(0, grouped.mergedFolderCount)
+        assertEquals(601, grouped.mergedFolderCount)
         assertTrue(grouped.canMerge)
         assertTrue(grouped.canReplace)
         manager.commitImport(t, ImportMode.MERGE, false, destinationFolder = FolderDestination.New("Work")) {}
-        assertEquals(original, repo.library.value)
-        assertEquals(listOf("Work / Group 0"), grouped.replacementGroupNames)
+        assertEquals(original.bookmarks, repo.library.value.bookmarks.drop(1))
+        assertEquals(original.entries, repo.library.value.entries.take(200))
+        assertTrue(repo.library.value.bookmarks.first().tagIds.isEmpty())
+        assertEquals(600, repo.library.value.entries.count { it.bookmarkId == repo.library.value.bookmarks.first().id })
+        assertEquals((0..6).map { "Work / Group $it" }, grouped.replacementGroupNames)
         manager.commitImport(t, ImportMode.REPLACE, false, destinationFolder = FolderDestination.New("Work")) {}
-        assertEquals(listOf("Work", "Group 0"), repo.library.value.folders.map { it.name })
-        assertEquals(item.tagIds, repo.snapshot().single().tagIds)
-        assertEquals(repo.library.value.folders.last().id, repo.snapshot().single().folderId)
+        assertEquals(listOf("Work") + (0 until 600).map { "Group $it" }, repo.library.value.folders.map { it.name })
+        // This is now a known ID. Its tags must not be copied from the 200 other accounts.
+        assertTrue(repo.snapshot().single().tagIds.isEmpty())
+        assertEquals(listOf(localTag), repo.library.value.tags)
+        assertEquals(600, repo.library.value.entries.size)
+        assertEquals(repo.library.value.folders[1].id, repo.snapshot().single().folderId)
     }
 
     @Test fun failedHtmlMergeRollsBackAutomaticGroupsAndExistingBookmarkAssociations() = runBlocking {

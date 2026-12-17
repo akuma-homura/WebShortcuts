@@ -17,7 +17,7 @@
     <string name="theme_dark">深色</string>
     <string name="layout_title">首页布局</string>
     <string name="layout_list">紧凑列表</string>
-    <string name="layout_grid">双列网格</string>
+    <string name="layout_grid">图标网格</string>
     <string name="show_list">切换到列表视图</string>
     <string name="show_grid">切换到网格视图</string>
     <string name="website_details">网站信息</string>

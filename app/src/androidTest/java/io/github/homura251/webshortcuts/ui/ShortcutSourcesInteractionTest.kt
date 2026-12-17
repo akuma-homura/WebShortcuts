@@ -26,6 +26,7 @@ import io.github.homura251.webshortcuts.icons.IconProcessor
 import io.github.homura251.webshortcuts.icons.IconResolver
 import io.github.homura251.webshortcuts.icons.IconStore
 import io.github.homura251.webshortcuts.shortcuts.BrowserOption
+import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
 import io.github.homura251.webshortcuts.ui.theme.WebShortcutsTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -77,6 +78,7 @@ class ShortcutSourcesInteractionTest {
                 sourceType = BookmarkSourceType.MHTML, localFileName = "fixture.mhtml", localDisplayName = "京都旅行.mhtml", createdAt = 1L),
         )
         val state = mutableStateOf(HomeUiState(bookmarks = fixture, loading = false, browsers = browsers))
+        val appearance = mutableStateOf(AppearancePreferences())
         val dark = mutableStateOf(false)
         compose.setContent {
             WebShortcutsTheme(darkTheme = dark.value, dynamicColor = false) {
@@ -84,6 +86,7 @@ class ShortcutSourcesInteractionTest {
                     onQueryChange = {}, onAdd = {}, onEdit = {}, onOpen = {}, onPin = {}, onUpdateShortcut = {},
                     onRefresh = {}, onRefreshAll = {}, onDelete = {}, onDismissEditor = {}, onTitleChange = {},
                     onUrlChange = {}, onUrlFocusLost = {}, onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
+                    appearance = appearance.value, onAppearanceChange = { appearance.value = it },
                     onSourceFilterChange = { state.value = state.value.copy(sourceFilter = it) })
             }
         }
@@ -97,7 +100,9 @@ class ShortcutSourcesInteractionTest {
         compose.onNodeWithTag("source_filter_LOCAL").performScrollTo().performClick()
         compose.onNodeWithTag("source_filter_LOCAL").assertIsSelected()
         compose.onNodeWithText("找到 1 项收藏").assertIsDisplayed()
-        compose.onNodeWithText("京都旅行.mhtml").assertIsDisplayed()
+        compose.onNodeWithText("旅行手记").assertIsDisplayed()
+        compose.onNodeWithTag("layout_toggle").performScrollTo().performClick()
+        compose.onNodeWithText("京都旅行.mhtml").performScrollTo().assertIsDisplayed()
         awaitIcons(listOf(fixture.last()))
         capture("home_screen", "22_offline_collection.png")
         compose.runOnIdle {

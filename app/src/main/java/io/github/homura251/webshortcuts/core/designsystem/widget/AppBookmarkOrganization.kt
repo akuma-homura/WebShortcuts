@@ -36,6 +36,7 @@ internal fun AppBookmarkOrganization(
     onChooseFolder: () -> Unit,
     onToggleTag: (String) -> Unit,
     onEditTags: () -> Unit,
+    canChooseFolder: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.compact)) {
         SectionHeader(stringResource(R.string.touch_organization_title))
@@ -45,10 +46,10 @@ internal fun AppBookmarkOrganization(
                 title = location,
                 supporting = stringResource(R.string.folder_location),
                 icon = AppSymbols.Folder,
-                enabled = enabled,
+                enabled = enabled && canChooseFolder,
                 onClick = onChooseFolder,
                 modifier = Modifier.testTag("editor_folder"),
-                trailingContent = { Icon(AppSymbols.KeyboardArrowRight, contentDescription = null) },
+                trailingContent = if (canChooseFolder) ({ Icon(AppSymbols.KeyboardArrowRight, contentDescription = null) }) else null,
             )
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

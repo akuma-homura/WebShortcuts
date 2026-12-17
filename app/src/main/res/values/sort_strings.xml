@@ -24,7 +24,12 @@
     <string name="organize_bookmarks">整理收藏</string>
     <string name="organize_tags">整理标签</string>
     <string name="organize_hint">拖动手柄，或从菜单上移、下移。完成后保存。</string>
-    <string name="organize_filtered_hint">正在整理筛选结果，共用全局手动顺序；隐藏项目保持原位置。</string>
+    <string name="organize_filtered_hint">仅调整当前范围的手动顺序；隐藏项目保持原位置。</string>
+    <string name="launcher_name_index">按名称首字母快速定位</string>
+    <string name="launcher_time_index">按日期快速定位</string>
+    <string name="launcher_digits">数字</string>
+    <string name="launcher_special">特殊字符</string>
+    <string name="folder_manual_hint">在当前目录长按文件夹，拖到同级文件夹的上边缘或下边缘即可排序。</string>
     <string name="organize_saving">保存中</string>
     <string name="organize_done">完成</string>
     <string name="organize_drag">拖动 %1$s</string>

@@ -1,10 +1,12 @@
 package io.github.homura251.webshortcuts.transfer
 
 import io.github.homura251.webshortcuts.data.BookmarkCodec
+import io.github.homura251.webshortcuts.data.BookmarkEntry
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryEntries
 import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
@@ -69,11 +71,16 @@ data class ImportPreview(
     val sourceDuplicates: Int = 0,
     val mergeTooLarge: Boolean = false,
     val replaceTooLarge: Boolean = false,
+    val entryCount: Int = 0,
+    val newEntryCount: Int = 0,
+    val mergedEntryCount: Int = 0,
 ) {
     val canMerge get() = !mergeTooLarge && localCount + newCount <= BookmarkCodec.MAX_BOOKMARKS &&
+        mergedEntryCount <= LibraryEntries.MAX_ENTRIES &&
         mergedTagCount <= LibraryTags.MAX_TAGS && mergedFolderCount <= LibraryFolders.MAX_FOLDERS &&
         (format == TransferFormat.BACKUP_ZIP || itemCount > 0)
     val canReplace get() = !replaceTooLarge && tagCount <= LibraryTags.MAX_TAGS &&
+        entryCount <= LibraryEntries.MAX_ENTRIES &&
         folderCount <= LibraryFolders.MAX_FOLDERS && (format == TransferFormat.BACKUP_ZIP || itemCount > 0)
 }
 
@@ -95,6 +102,7 @@ data class ImportResult(
     val addedTags: Int = 0,
     val tagUpdatedBookmarks: Int = 0,
     val addedFolders: Int = 0,
+    val addedEntries: Int = 0,
 )
 
 internal data class ParsedImport(
@@ -106,6 +114,9 @@ internal data class ParsedImport(
     val warnings: List<String> = emptyList(),
     val tags: List<BookmarkTag> = emptyList(),
     val folders: List<BookmarkFolder> = emptyList(),
+    val entries: List<BookmarkEntry> = LibraryEntries.migrate(items),
+    /** Ordinary browser HTML lacks identity; only those rows can use legacy URL-based tag recovery. */
+    val nativeHtmlIds: Set<String> = emptySet(),
 )
 
 internal data class PreparedImport(

@@ -35,10 +35,10 @@ class LibraryFoldersTest {
         val untagged = item.copy(id = "three", tagIds = emptySet())
         val original = LibrarySnapshot(listOf(item, unfiled, untagged), listOf(tag), folders)
         val encoded = BookmarkCodec.encode(original)
-        assertEquals(6, JSONObject(encoded).getInt("schemaVersion"))
+        assertEquals(7, JSONObject(encoded).getInt("schemaVersion"))
         assertEquals(original, BookmarkCodec.decodeLibrary(encoded))
         assertEquals(listOf(untagged), LibraryTags.filter(original.bookmarks, original.tags, "", TagFilter(untagged = true)))
-        assertEquals(mapOf(docs.id to 2), LibraryOrdering.folderCounts(original.bookmarks))
+        assertEquals(mapOf(docs.id to 2), LibraryOrdering.entryCounts(original.entries))
         assertEquals(mapOf(tag.id to 2), LibraryOrdering.tagCounts(original.bookmarks))
     }
 

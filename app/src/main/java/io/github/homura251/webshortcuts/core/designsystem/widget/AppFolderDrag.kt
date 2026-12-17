@@ -34,11 +34,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.core.designsystem.theme.AppSpacing
 import io.github.homura251.webshortcuts.ui.BookmarkDragState
+import io.github.homura251.webshortcuts.ui.DirectoryActions
 import io.github.homura251.webshortcuts.ui.FolderDragState
+import io.github.homura251.webshortcuts.ui.directoryBlankMenu
 import io.github.homura251.webshortcuts.ui.FolderDrop
 import io.github.homura251.webshortcuts.ui.libraryDragGestures
 
@@ -49,9 +55,11 @@ internal fun AppBookmarkGrid(
     canScroll: Boolean,
     drag: BookmarkDragState,
     folderDrag: FolderDragState,
+    directory: DirectoryActions? = null,
+    onMoveBookmark: (String, String?) -> Unit = { _, _ -> },
     content: LazyGridScope.() -> Unit,
 ) {
-    AppFolderDragViewport(folderDrag) {
+    AppFolderDragViewport(folderDrag, directory, drag, onMoveBookmark) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = state,
@@ -69,11 +77,21 @@ internal fun AppBookmarkGrid(
 
 /** The floating label remains visible after an off-screen source row is recycled. */
 @Composable
-internal fun AppFolderDragViewport(drag: FolderDragState, content: @Composable () -> Unit) {
-    Box(Modifier.widthIn(max = AppSpacing.contentMaxWidth).fillMaxSize().libraryDragGestures(drag)) {
+internal fun AppFolderDragViewport(
+    drag: FolderDragState,
+    directory: DirectoryActions? = null,
+    bookmarks: BookmarkDragState? = null,
+    onMoveBookmark: (String, String?) -> Unit = { _, _ -> },
+    content: @Composable () -> Unit,
+) {
+    Box(Modifier.widthIn(max = AppSpacing.contentMaxWidth).fillMaxSize()
+        .libraryDragGestures(drag).directoryBlankMenu(drag, bookmarks, directory)) {
         content()
+        AppSpringFolders(drag, bookmarks, onMoveBookmark)
         val options = drag.options ?: return@Box
-        val label = when (val drop = drag.drop) {
+        val panel = drag.spring
+        val target = if (panel?.inside == true) panel.hovered?.let { FolderDrop.Move(it) } else drag.drop
+        val label = when (val drop = target) {
             is FolderDrop.Move -> when (drop.parentId) {
                 null -> stringResource(R.string.library_folder_drop_root)
                 else -> stringResource(R.string.library_folder_drop_inside, drag.folders.first { it.id == drop.parentId }.name)
@@ -122,7 +140,7 @@ internal fun AppFolderDropHeader(drag: FolderDragState, content: @Composable () 
     val up = options.up?.let(options::move)
     val root = options.move(null)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = height),
+        Modifier.fillMaxWidth().heightIn(min = height).onGloballyPositioned { drag.header = it },
         horizontalArrangement = Arrangement.spacedBy(AppSpacing.compact),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -165,7 +183,19 @@ internal fun Modifier.appFolderDragRow(
     )
     val target = drag.drop
     val color = MaterialTheme.colorScheme.primary
-    return testTag("folder_open_$id").onGloballyPositioned { drag.rows[id] = it }
+    val menu = stringResource(R.string.directory_menu)
+    val upLabel = stringResource(R.string.organize_up)
+    val downLabel = stringResource(R.string.organize_down)
+    val slots = drag.siblings[id]
+    return testTag("folder_open_$id").semantics {
+        customActions = buildList {
+            if (slots?.previous != null) add(CustomAccessibilityAction(upLabel) { drag.moveAccessibly(id, up = true) })
+            if (slots?.next != null) add(CustomAccessibilityAction(downLabel) { drag.moveAccessibly(id, up = false) })
+        }
+        onLongClick(menu) {
+            if (!drag.canStart) false else { drag.onLongPress(id); true }
+        }
+    }.onGloballyPositioned { drag.rows[id] = it }
         .graphicsLayer { this.alpha = alpha }
         .drawWithContent {
             drawContent()

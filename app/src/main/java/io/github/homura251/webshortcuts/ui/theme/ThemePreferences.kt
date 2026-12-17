@@ -32,7 +32,7 @@ data class AppearancePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
     val palette: ThemePalette = ThemePalette.EMERALD,
-    val layoutMode: LayoutMode = LayoutMode.LIST,
+    val layoutMode: LayoutMode = LayoutMode.GRID,
 )
 
 /** Appearance has its own local file and never participates in bookmark or image transactions. */
@@ -61,7 +61,7 @@ class ThemePreferences(context: Context) {
         themeMode = enumPreference("theme_mode", ThemeMode.SYSTEM),
         dynamicColor = try { preferences.getBoolean("dynamic_color", true) } catch (_: ClassCastException) { true },
         palette = enumPreference("palette", ThemePalette.EMERALD),
-        layoutMode = enumPreference("layout_mode", LayoutMode.LIST),
+        layoutMode = enumPreference("layout_mode", LayoutMode.GRID),
     )
 
     private inline fun <reified T : Enum<T>> enumPreference(key: String, fallback: T): T {

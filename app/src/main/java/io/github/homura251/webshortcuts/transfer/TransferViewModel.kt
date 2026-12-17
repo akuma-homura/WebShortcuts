@@ -198,6 +198,7 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                     (if (result.addedTags > 0) "，新增 ${result.addedTags} 个标签" else "") +
                     (if (result.tagUpdatedBookmarks > 0) "，为 ${result.tagUpdatedBookmarks} 条收藏补充标签" else "") +
                     (if (result.addedFolders > 0) "，新增 ${result.addedFolders} 个文件夹" else "") +
+                    (if (result.addedEntries > 0) "，写入 ${result.addedEntries} 个快捷方式" else "") +
                     "，跳过 ${result.skippedDuplicates} 条重复、${result.skippedInvalid} 条无效书签。"
                 runCatching { manager.discard(preparedToken) }
                 token = null
@@ -248,7 +249,7 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                     warnings = buildList {
                         if (result.missingImages > 0) add("${result.missingImages} 份图像不可读取，备份保留了收藏及可用图片")
                         if (result.skippedLocalFiles > 0) add("HTML 书签不包含 ${result.skippedLocalFiles} 个本地网页，请用 ZIP 完整备份保存离线文件")
-                        if (result.format == TransferFormat.BOOKMARKS_HTML) add("HTML 书签保留文件夹和在线网址。标签与浏览器设置请用 ZIP 完整备份。")
+                        if (result.format == TransferFormat.BOOKMARKS_HTML) add("HTML 保留在线网址和各目录的快捷方式。标签与浏览器设置请用 ZIP 完整备份。")
                     }) }
                 setPhase(TransferPhase.RESULT)
             } catch (error: Exception) { handleFailure(error) }

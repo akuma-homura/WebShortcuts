@@ -122,6 +122,7 @@ class TransferManager(
             replacementGroupNames = if (html) replacement.previewNames() else emptyList(),
             availableFolders = if (html) current.folders else emptyList(),
             sourceDuplicates = parsed.duplicateCount,
+            entryCount = replacement.entries.size, newEntryCount = merged.addedEntries, mergedEntryCount = merged.entries.size,
             mergeTooLarge = merged.exceedsSizeLimit(), replaceTooLarge = replacement.exceedsSizeLimit())
     }
 
@@ -148,13 +149,17 @@ class TransferManager(
                 val versioned = incoming.map { item ->
                     item.copy(imageVersion = nextImageVersion(maxOf(item.imageVersion, oldVersions[item.id] ?: 0)))
                 }
-                val tentative = LibrarySnapshot(versioned + retained, plan.tags, plan.folders)
-                require(!plan.exceedsTagBudget() && BookmarkCodec.encode(tentative).toByteArray(Charsets.UTF_8).size <= BookmarkCodec.MAX_JSON_BYTES) { "导入后收藏数据超过 4 MiB" }
+                val tentative = LibrarySnapshot(versioned + retained, plan.tags, plan.folders, plan.entries)
+                require(!plan.exceedsTagBudget()) { "导入后标签关联超过 4 MiB" }
+                require(BookmarkCodec.encode(tentative).toByteArray(Charsets.UTF_8).size <= BookmarkCodec.MAX_LIBRARY_BYTES) { "导入后收藏数据超过 6 MiB" }
                 var committed = false
                 val warnings = parsed.warnings.toMutableList()
                 val restoredPages = mutableSetOf<String>()
                 try {
-                    val needed = BackupArchive.references(versioned)
+                    // A same-ID HTML import may retain already-local icon files. Only ZIP paths
+                    // are backed by newly staged bytes and need fresh destination names.
+                    val zip = prepared.format == TransferFormat.BACKUP_ZIP
+                    val needed = if (zip) BackupArchive.references(versioned) else emptySet()
                     val restored = mutableMapOf<String, String>()
                     needed.forEachIndexed { index, path ->
                         progress(TransferProgress("正在恢复文件 ${index + 1} / ${needed.size}", index + 1, needed.size))
@@ -163,12 +168,12 @@ class TransferManager(
                         restored[path] = if (BackupArchive.isPagePath(path)) pages.restoreBytes(path.removePrefix("pages/"), bytes).also(restoredPages::add)
                             else icons.restoreBytes(path, bytes)
                     }
-                    val imported = versioned.map { item -> item.copy(autoImagePath = item.autoImagePath?.let(restored::getValue),
+                    val imported = if (!zip) versioned else versioned.map { item -> item.copy(autoImagePath = item.autoImagePath?.let(restored::getValue),
                         customImagePath = item.customImagePath?.let(restored::getValue),
                         customOriginalPath = item.customOriginalPath?.let(restored::getValue),
                         localFileName = item.localFileName?.let { restored.getValue("pages/$it") }) }
                     val after = imported + retained
-                    val afterLibrary = LibrarySnapshot(after, plan.tags, plan.folders)
+                    val afterLibrary = tentative.copy(bookmarks = after)
                     progress(TransferProgress("正在保存收藏…"))
                     // Existing duplicates do not get re-saved or a new version during merge.
                     if (afterLibrary != beforeLibrary) repository.replaceAll(afterLibrary)
@@ -185,6 +190,7 @@ class TransferManager(
                     ImportResult(imported.size, duplicates, parsed.invalidCount, mode == ImportMode.REPLACE, warnings,
                         addedTags = plan.tags.size - if (restoringBackup) 0 else beforeLibrary.tags.size,
                         tagUpdatedBookmarks = plan.updatedBookmarks,
+                        addedEntries = plan.addedEntries,
                         addedFolders = plan.folders.size - if (restoringBackup) 0 else beforeLibrary.folders.size)
                 } finally {
                     // On failure only unreferenced new files are removed; committed old files remain.
@@ -216,7 +222,9 @@ class TransferManager(
             val output = File(directory, "export.${format.extension}")
             var missing = 0
             val skippedLocal = if (format == TransferFormat.BOOKMARKS_HTML) items.count(BookmarkItem::isLocal) else 0
-            if (format == TransferFormat.BOOKMARKS_HTML) output.writeBytes(BookmarkHtmlCodec.encode(items, library.folders))
+            if (format == TransferFormat.BOOKMARKS_HTML) {
+                output.writeBytes(BookmarkHtmlCodec.encode(items, library.folders, library.entries) { jobContext.ensureActive() })
+            }
             else {
                 val assets = linkedMapOf<String, File>()
                 val paths = BackupArchive.references(items)
@@ -242,7 +250,8 @@ class TransferManager(
                     customImagePath = it.customImagePath?.takeIf(assets::containsKey),
                     customOriginalPath = it.customOriginalPath?.takeIf(assets::containsKey)) }
                 val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags, library.folders) { jobContext.ensureActive() }
+                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags,
+                    library.folders, library.entries) { jobContext.ensureActive() }
             }
             val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
             val filename = "WebShortcuts-${if (format == TransferFormat.BACKUP_ZIP) "backup" else "bookmarks"}-$timestamp.${format.extension}"

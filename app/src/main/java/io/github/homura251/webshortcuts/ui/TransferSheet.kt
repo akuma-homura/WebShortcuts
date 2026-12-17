@@ -36,6 +36,7 @@ import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppTransferText
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppTransferTextRole
 import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryEntries
 import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.transfer.ImportMode
@@ -206,6 +207,10 @@ internal fun TransferContent(
                         )
                     )
                     if (merge) SupportingText(stringResource(if (html) R.string.transfer_keep_html else R.string.transfer_keep_local))
+                    SupportingText(stringResource(
+                        if (merge) R.string.transfer_entries_added else R.string.transfer_entries_restore,
+                        if (merge) preview.newEntryCount else preview.entryCount,
+                    ), Modifier.testTag("import_entry_counts"))
                     if (html) {
                         val names = if (merge) preview.groupNames else preview.replacementGroupNames
                         val added = if (merge) preview.newFolderCount else preview.folderCount - preview.localFolderCount
@@ -271,6 +276,9 @@ internal fun TransferContent(
                 }
                 if (if (merge) preview.mergeTooLarge else preview.replaceTooLarge) {
                     SupportingText(stringResource(R.string.transfer_merge_size_limit))
+                }
+                if ((if (merge) preview.mergedEntryCount else preview.entryCount) > LibraryEntries.MAX_ENTRIES) {
+                    SupportingText(stringResource(R.string.transfer_entry_limit, LibraryEntries.MAX_ENTRIES))
                 }
                 if (preview.hasAppearance) {
                     ConnectedSwitchItem(

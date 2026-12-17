@@ -1,8 +1,10 @@
 package io.github.homura251.webshortcuts.transfer
 
 import io.github.homura251.webshortcuts.data.BookmarkCodec
+import io.github.homura251.webshortcuts.data.BookmarkEntry
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.LibraryEntries
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.UrlNormalizer
@@ -23,15 +25,13 @@ internal object BookmarkHtmlCodec {
             (Regex("(?i)<dl\\b").containsMatchIn(text) && Regex("(?i)<dt\\b").containsMatchIn(text))) {
             "请选择浏览器导出的 HTML 书签文件或 WebShortcuts ZIP 备份"
         }
-        val items = mutableListOf<BookmarkItem>()
-        val seenUrls = mutableSetOf<String>()
         val grouping = HtmlImportGrouping()
+        val records = HtmlPlacements(grouping)
         val folders = IdentityHashMap<Element, HtmlImportGrouping.FolderPath?>()
         val pendingNames = IdentityHashMap<Element, String>()
         val nearestFolders = IdentityHashMap<Element, Element?>()
         val labelAncestors = IdentityHashMap<Element, Boolean>()
         var invalid = 0
-        var duplicates = 0
 
         fun containingFolder(element: Element?): Element? {
             val missing = mutableListOf<Element>()
@@ -69,7 +69,9 @@ internal object BookmarkHtmlCodec {
             var path = cursor?.let { folders[it] }
             missing.asReversed().forEach { current ->
                 val parent = containingFolder(current.parent())
-                parent?.let { pendingNames.remove(it) }?.let { path = grouping.child(path, it) }
+                parent?.let { pendingNames.remove(it) }?.let {
+                    path = grouping.child(path, it, native = current.attr("data-ws-folder") == "1")
+                }
                 folders[current] = path
             }
             return path
@@ -90,23 +92,24 @@ internal object BookmarkHtmlCodec {
                 val folder = containingFolder(element)
                 val path = folderPath(folder)
                 val name = element.normalName()
-                if (name == "h3" && folder != null) pendingNames[folder] = element.text()
+                if (name == "h3" && folder != null) pendingNames[folder] = element.wholeText()
                 if (name == "a" && element.hasAttr("href")) try {
                     val href = element.attr("href").trim()
                     require(href.startsWith("https://", true) || href.startsWith("http://", true))
                     val url = UrlNormalizer.normalize(href)
-                    val title = element.text().trim().ifBlank { URI(url).host ?: "网站" }
+                    val label = if (element.hasAttr("data-ws-id")) element.wholeText() else element.text()
+                    val title = label.trim().ifBlank { URI(url).host ?: "网站" }
                     val created = timestamp(element.attr("add_date")) ?: now
                     val item = BookmarkItem(title = title, url = url, selectedIconSource = IconSourceMode.AUTO,
                         createdAt = created, updatedAt = timestamp(element.attr("last_modified")) ?: created)
                     BookmarkCodec.validate(item)
-                    // A URL has one position. Keep its first valid record, including its folder.
-                    if (seenUrls.add(url)) items += item.copy(folderId = grouping.folderId(path, url))
-                    else duplicates++
+                    records.add(item, element, path)
                 } catch (_: IllegalArgumentException) {
                     invalid++
                 }
                 if (name == "dl") {
+                    // A WebShortcuts export can also contain intentionally empty directories.
+                    if (path != null && element.attr("data-ws-folder") == "1") grouping.register(path)
                     folders.remove(element)
                     pendingNames.remove(element)
                 }
@@ -115,31 +118,50 @@ internal object BookmarkHtmlCodec {
                 if (!insideLabel(element.parent()) && element.parent() != null) element.remove()
                 nearestFolders.remove(element)
                 labelAncestors.remove(element)
-                require(items.size <= BookmarkCodec.MAX_BOOKMARKS) { "HTML 书签超过 2000 条，请分批导入" }
+                records.checkLimits()
             }
         }
-        return ParsedImport(items, invalidCount = invalid, duplicateCount = duplicates, folders = grouping.folders())
+        return records.result(invalid)
     }
 
-    fun encode(items: List<BookmarkItem>, folders: List<BookmarkFolder> = emptyList()): ByteArray {
-        // A browser can read the folder tree, but only a ZIP can retain labels and local documents.
+    fun encode(items: List<BookmarkItem>, folders: List<BookmarkFolder> = emptyList(),
+               entries: List<BookmarkEntry> = LibraryEntries.migrate(items), checkpoint: () -> Unit = {}): ByteArray {
+        // One standard Netscape anchor per placement. Browsers can ignore data-ws-* attributes.
         val websites = items.filterNot(BookmarkItem::isLocal)
-        BookmarkCodec.encode(LibrarySnapshot(websites.map { it.copy(tagIds = emptySet()) }, folders = folders))
-        val links = websites.groupBy { it.folderId }
+        val byId = websites.associateBy { it.id }
+        val positions = websites.mapIndexed { index, item -> item.id to index }.toMap()
+        val placements = LibraryEntries.normalize(entries.filter { it.bookmarkId in byId })
+        BookmarkCodec.encode(LibrarySnapshot(websites.map { it.copy(tagIds = emptySet()) }, folders = folders,
+            entries = placements))
+        val placed = placements.mapTo(mutableSetOf()) { it.bookmarkId }
+        val links = placements.groupBy { it.folderId }
         val children = folders.groupBy { it.parentId }
         val html = buildString {
             append("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n")
             append("<TITLE>WebShortcuts Bookmarks</TITLE>\n<H1>WebShortcuts</H1>\n")
             // Iterate instead of recursing, and keep indentation constant even for very deep paths.
             val stack = ArrayDeque<Iterator<BookmarkFolder>>()
-            fun openList(parentId: String?) {
-                append("<DL><p>\n")
-                links[parentId].orEmpty().forEach { item ->
-                    append("    <DT><A HREF=\"").append(escape(item.url)).append('"')
-                    if (item.createdAt > 0) append(" ADD_DATE=\"").append(item.createdAt / 1000).append('"')
-                    if (item.updatedAt > 0) append(" LAST_MODIFIED=\"").append(item.updatedAt / 1000).append('"')
-                    append('>').append(escape(item.title)).append("</A>\n")
+            fun link(item: BookmarkItem, entry: BookmarkEntry?) {
+                checkpoint()
+                append("    <DT><A HREF=\"").append(escape(item.url)).append('"')
+                append(" DATA-WS-ID=\"").append(escape(item.id)).append('"')
+                append(" DATA-WS-ORDER=\"").append(positions.getValue(item.id)).append('"')
+                if (entry == null) append(" DATA-WS-HOME=\"1\"") else {
+                    append(" DATA-WS-ENTRY=\"").append(escape(entry.entryId)).append('"')
+                    append(" DATA-WS-ADDED=\"").append(entry.createdAt).append('"')
                 }
+                if (item.createdAt > 0) append(" ADD_DATE=\"").append(item.createdAt / 1000).append('"')
+                if (item.updatedAt > 0) append(" LAST_MODIFIED=\"").append(item.updatedAt / 1000).append('"')
+                append('>').append(escape(item.title)).append("</A>\n")
+                // Repeating one long address thousands of times can outgrow the JSON by orders of magnitude.
+                require(length <= BookmarkCodec.MAX_JSON_BYTES) { "HTML 导出超过 4 MiB，请使用 ZIP 完整备份" }
+            }
+            fun openList(parentId: String?) {
+                append(if (parentId == null) "<DL><p>\n" else "<DL DATA-WS-FOLDER=\"1\"><p>\n")
+                links[parentId].orEmpty().sortedBy { it.sortOrder }.forEach { entry ->
+                    link(byId.getValue(entry.bookmarkId), entry)
+                }
+                if (parentId == null) websites.filterNot { it.id in placed }.forEach { link(it, null) }
                 stack.addLast(children[parentId].orEmpty().iterator())
             }
             openList(null)

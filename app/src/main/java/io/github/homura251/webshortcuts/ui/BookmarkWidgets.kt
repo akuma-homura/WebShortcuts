@@ -19,9 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,20 +26,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick as semanticsLongClick
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppLauncherTile
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
@@ -60,13 +58,11 @@ import io.github.homura251.webshortcuts.ui.components.ConnectedCustomItem
 import io.github.homura251.webshortcuts.ui.components.ConnectedGroup
 import io.github.homura251.webshortcuts.ui.components.ExpressiveButton
 import io.github.homura251.webshortcuts.ui.components.ExpressiveHeroEmblem
-import io.github.homura251.webshortcuts.ui.components.ExpressiveIconButton
 import io.github.homura251.webshortcuts.ui.components.ExpressiveNoticeCard
 import io.github.homura251.webshortcuts.ui.components.ExpressiveStatusPill
 import io.github.homura251.webshortcuts.ui.components.ExpressiveTonalButton
 import io.github.homura251.webshortcuts.ui.components.InteractiveTonalCard
 import io.github.homura251.webshortcuts.ui.components.TonalEmphasis
-import io.github.homura251.webshortcuts.ui.theme.AppTheme
 import io.github.homura251.webshortcuts.ui.theme.animatedIconTint
 import io.github.homura251.webshortcuts.ui.theme.rememberIconAccent
 import kotlinx.coroutines.CancellationException
@@ -162,6 +158,8 @@ internal fun BookmarkCard(
     modifier: Modifier = Modifier,
     dragging: Boolean = false,
     dragState: BookmarkDragState? = null,
+    rowId: String = bookmark.id,
+    accessibilityActions: List<CustomAccessibilityAction> = emptyList(),
 ) {
     val bitmap by rememberBookmarkIcon(bookmark, iconResolver)
     val accent by rememberIconAccent(bitmap)
@@ -170,14 +168,50 @@ internal fun BookmarkCard(
     val explicitBrowser = !bookmark.isLocal && bookmark.browserPackage != null && !browserName.isNullOrBlank()
     val hasContextualStatus = bookmark.isLocal || explicitBrowser || refreshing || refreshMessage != null
 
-    val actions: @Composable () -> Unit = {
-        Box(Modifier.excludeFromBookmarkDrag(dragState, "${bookmark.id}:actions")) {
-            if (selectionMode) {
-                Checkbox(selected, onCheckedChange = { if (!interactionBlocked) onSelect() }, enabled = !interactionBlocked)
-            } else {
-                BookmarkActions(bookmark, refreshing, onOpen, onPin, onEdit, onRefresh, onUpdateShortcut, onDelete, onEditTags, onSelect, !interactionBlocked)
-            }
+    val open = if (selectionMode) onSelect else onOpen
+    val hold = if (selectionMode) onSelect else onLongClick ?: onSelect
+    val actionLabel = if (selectionMode || onLongClick == null) stringResource(R.string.select_bookmark)
+        else stringResource(R.string.site_options, bookmark.title)
+    val actions = if (selectionMode || interactionBlocked) emptyList() else listOfNotNull(
+        CustomAccessibilityAction(stringResource(R.string.edit_bookmark)) { onEdit(); true },
+        CustomAccessibilityAction(stringResource(R.string.bookmark_tags)) { onEditTags(); true },
+        CustomAccessibilityAction(stringResource(R.string.select_bookmark)) { onSelect(); true },
+        CustomAccessibilityAction(stringResource(R.string.pin_shortcut)) { onPin(); true },
+        CustomAccessibilityAction(stringResource(R.string.update_shortcut)) { onUpdateShortcut(); true },
+        if (!bookmark.isLocal && !refreshing && bookmark.selectedIconSource == IconSourceMode.AUTO)
+            CustomAccessibilityAction(stringResource(R.string.refresh_icon)) { onRefresh(); true } else null,
+        CustomAccessibilityAction(stringResource(R.string.delete_bookmark)) { onDelete(); true },
+    ) + accessibilityActions
+    // The grid decides on release whether a hold meant "menu" or "drag". Do not also
+    // schedule a combinedClickable long press, which would fire before the first move.
+    val gridOwnsHold = dragState != null && !selectionMode
+    val touchHold = if (gridOwnsHold) null else hold
+    val card = modifier.fillMaxWidth().testTag("bookmark_card_$rowId").semantics {
+        if (gridOwnsHold && !interactionBlocked) semanticsLongClick(label = actionLabel) { hold(); true }
+        customActions = actions
+    }
+
+    if (compact) {
+        AppLauncherTile(
+            title = bookmark.title,
+            detail = when {
+                refreshing -> stringResource(R.string.fetching_icon)
+                refreshMessage != null -> refreshMessage
+                bookmark.isLocal -> stringResource(R.string.source_offline_badge)
+                explicitBrowser -> browserName
+                else -> null
+            },
+            marked = selected,
+            dragging = dragging,
+            enabled = !interactionBlocked,
+            onClick = open,
+            onLongClick = touchHold,
+            longClickLabel = actionLabel,
+            modifier = card,
+        ) {
+            BookmarkIcon(bookmark, bitmap, iconContainer, size = 52.dp, rowId = rowId)
         }
+        return
     }
 
     val information: @Composable () -> Unit = {
@@ -240,39 +274,25 @@ internal fun BookmarkCard(
     }
 
     InteractiveTonalCard(
-        onClick = { if (selectionMode) onSelect() else onOpen() },
-        modifier = modifier.fillMaxWidth().testTag("bookmark_card_${bookmark.id}"),
+        onClick = open,
+        modifier = card,
         selected = selected,
         dragging = dragging,
         enabled = !interactionBlocked,
-        compact = compact,
+        compact = true,
         accentTint = accent,
-        onLongClick = onLongClick,
-        onLongClickLabel = if (onLongClick != null) stringResource(R.string.select_bookmark) else null,
+        onLongClick = touchHold,
+        onLongClickLabel = actionLabel,
     ) {
-        if (compact) {
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 136.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    BookmarkIcon(bookmark, bitmap, iconContainer, size = 48.dp)
-                    Spacer(Modifier.weight(1f))
-                    actions()
-                }
-                information()
-            }
-        } else {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                BookmarkIcon(bookmark, bitmap, iconContainer, size = 52.dp)
-                Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 4.dp)) { information() }
-                actions()
-            }
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BookmarkIcon(bookmark, bitmap, iconContainer, size = 48.dp, rowId = rowId)
+            Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) { information() }
+            if (selectionMode) Checkbox(selected, onCheckedChange = null, enabled = !interactionBlocked)
         }
         if (tags.isNotEmpty()) {
             Box {
                 BookmarkTagRow(
-                    hostId = bookmark.id,
+                    hostId = rowId,
                     tags = tags,
                     selected = selectedTags,
                     onClick = { if (selectionMode) onSelect() else onTagClick(it) },
@@ -288,70 +308,10 @@ internal fun BookmarkCard(
 }
 
 @Composable
-private fun BookmarkActions(
-    bookmark: BookmarkItem,
-    refreshing: Boolean,
-    onOpen: () -> Unit,
-    onPin: () -> Unit,
-    onEdit: () -> Unit,
-    onRefresh: () -> Unit,
-    onUpdateShortcut: () -> Unit,
-    onDelete: () -> Unit,
-    onEditTags: () -> Unit,
-    onSelect: () -> Unit,
-    enabled: Boolean,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        ExpressiveIconButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.testTag("bookmark_menu_${bookmark.id}")) {
-            Icon(AppSymbols.MoreVert, contentDescription = stringResource(R.string.site_options, bookmark.title))
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = MaterialTheme.shapes.large,
-            containerColor = AppTheme.surfaces.elevated,
-        ) {
-            BookmarkMenuItem(R.string.open_website, AppSymbols.OpenInNew) { expanded = false; onOpen() }
-            BookmarkMenuItem(R.string.pin_shortcut, AppSymbols.PushPin) { expanded = false; onPin() }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            BookmarkMenuItem(R.string.edit_bookmark, AppSymbols.Edit) { expanded = false; onEdit() }
-            BookmarkMenuItem(R.string.bookmark_tags, AppSymbols.Label) { expanded = false; onEditTags() }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.select_bookmark)) },
-                leadingIcon = { Icon(AppSymbols.CheckBox, contentDescription = null) },
-                onClick = { expanded = false; onSelect() },
-                modifier = Modifier.testTag("select_bookmark_${bookmark.id}"),
-            )
-            if (!bookmark.isLocal && bookmark.selectedIconSource == IconSourceMode.AUTO) {
-                BookmarkMenuItem(R.string.refresh_icon, AppSymbols.Refresh, enabled = !refreshing) { expanded = false; onRefresh() }
-            }
-            BookmarkMenuItem(R.string.update_shortcut, AppSymbols.Sync) { expanded = false; onUpdateShortcut() }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.delete_bookmark), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(AppSymbols.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                onClick = { expanded = false; onDelete() },
-            )
-        }
-    }
-}
-
-@Composable
-private fun BookmarkMenuItem(text: Int, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(text)) },
-        leadingIcon = { Icon(icon, contentDescription = null) },
-        enabled = enabled,
-        onClick = onClick,
-    )
-}
-
-@Composable
 internal fun rememberBookmarkIcon(bookmark: BookmarkItem, iconResolver: IconResolver): State<Bitmap?> =
     produceState(
         initialValue = null,
-        key1 = bookmark.copy(tagIds = emptySet(), updatedAt = 0),
+        key1 = bookmark.copy(tagIds = emptySet(), updatedAt = 0, folderId = null),
         key2 = iconResolver,
     ) {
         value = try {
@@ -370,6 +330,7 @@ internal fun BookmarkIcon(
     container: Color,
     size: Dp = 52.dp,
     modifier: Modifier = Modifier,
+    rowId: String = bookmark.id,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -385,7 +346,7 @@ internal fun BookmarkIcon(
                 modifier = Modifier
                     .fillMaxSize()
                     .adaptiveIconViewport()
-                    .testTag("bookmark_icon_${bookmark.id}"),
+                    .testTag("bookmark_icon_$rowId"),
             )
         } else {
             Box(contentAlignment = Alignment.Center) {

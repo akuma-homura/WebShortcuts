@@ -1,10 +1,12 @@
 package io.github.homura251.webshortcuts.transfer
 
 import io.github.homura251.webshortcuts.data.BookmarkCodec
+import io.github.homura251.webshortcuts.data.BookmarkEntry
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryEntries
 import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.LibraryTags
@@ -16,26 +18,31 @@ internal data class ImportPlan(
     val retained: List<BookmarkItem>,
     val tags: List<BookmarkTag>,
     val folders: List<BookmarkFolder>,
+    val entries: List<BookmarkEntry>,
+    val addedEntries: Int,
     val updatedBookmarks: Int = 0,
+    private val checkTagExpansion: Boolean = true,
 ) {
-    val library get() = LibrarySnapshot(incoming + retained, tags, folders)
+    val library get() = LibrarySnapshot(incoming + retained, tags, folders, entries)
 
     fun exceedsSizeLimit(): Boolean {
         // Counts have their own error messages and may still be corrected without re-reading the file.
         if (incoming.size + retained.size > BookmarkCodec.MAX_BOOKMARKS ||
-            tags.size > LibraryTags.MAX_TAGS || folders.size > LibraryFolders.MAX_FOLDERS) return false
-        return exceedsTagBudget() || BookmarkCodec.encode(library).toByteArray(Charsets.UTF_8).size > BookmarkCodec.MAX_JSON_BYTES
+            tags.size > LibraryTags.MAX_TAGS || folders.size > LibraryFolders.MAX_FOLDERS ||
+            entries.size > LibraryEntries.MAX_ENTRIES) return false
+        return exceedsTagBudget() || BookmarkCodec.encode(library).toByteArray(Charsets.UTF_8).size > BookmarkCodec.MAX_LIBRARY_BYTES
     }
 
     // A ZIP may map many short tag identifiers to much longer local ones. Bound the expansion
     // before building the JSON tree. Each ID needs at least its length plus two quotation marks.
-    fun exceedsTagBudget(): Boolean = (incoming.asSequence() + retained.asSequence())
+    fun exceedsTagBudget(): Boolean = checkTagExpansion && (incoming.asSequence() + retained.asSequence())
         .sumOf { item -> item.tagIds.sumOf { it.length + 2L } } > BookmarkCodec.MAX_JSON_BYTES
 
     fun previewNames(): List<String> {
-        if (folders.size > LibraryFolders.MAX_FOLDERS || incoming.isEmpty()) return emptyList()
+        if (folders.size > LibraryFolders.MAX_FOLDERS || addedEntries == 0) return emptyList()
         val paths = LibraryFolders.displayPaths(folders)
-        return incoming.asSequence().mapNotNull { it.folderId }.distinct().take(7).map(paths::getValue).toList()
+        return entries.asSequence().drop(entries.size - addedEntries)
+            .mapNotNull { it.folderId }.distinct().take(7).map(paths::getValue).toList()
     }
 }
 
@@ -46,25 +53,63 @@ internal fun PreparedImport.plan(
     destinationFolder: FolderDestination?,
 ): ImportPlan {
     if (format == TransferFormat.BACKUP_ZIP) {
-        return if (mode == ImportMode.REPLACE) ImportPlan(parsed.items, emptyList(), parsed.tags, parsed.folders)
+        // An exact restore cannot expand any tag IDs. A valid v7 ZIP must still be restorable
+        // if its metadata was above the old 4 MiB limit but within the current 6 MiB limit.
+        return if (mode == ImportMode.REPLACE || local == LibrarySnapshot())
+            ImportPlan(parsed.items, emptyList(), parsed.tags, parsed.folders,
+                parsed.entries, parsed.entries.size, checkTagExpansion = false)
         else mergeBackup(local, parsed)
     }
     val merge = mode == ImportMode.MERGE
-    val existing = local.bookmarks.filterNot(BookmarkItem::isLocal).groupBy { it.url }
-    // Filter first. A skipped URL must not move any of its local accounts, or create empty paths.
-    val items = if (merge) parsed.items.filterNot { it.url in existing } else parsed.items
+    val byId = local.bookmarks.associateBy { it.id }
+    // Keep the existing browser-replacement fallback for tags, but never propagate one
+    // account's settings to another known ID. Compute each shared URL's tag union only once.
+    val tagsByUrl = if (merge) emptyMap() else local.bookmarks.filterNot(BookmarkItem::isLocal)
+        .groupBy { it.url }.mapValues { (_, accounts) -> accounts.flatMapTo(linkedSetOf()) { it.tagIds } }
     val retained = if (merge) local.bookmarks else emptyList()
-    if (items.isEmpty()) return ImportPlan(items, retained, local.tags, local.folders)
-    val catalog = FolderImport(local.folders, if (autoGroup) parsed.folders else emptyList(), matchIds = false)
-    val targetId = catalog.destination(destinationFolder)
-    val incoming = items.map { item ->
-        // HTML carries no tags. In replacement mode keep the local tags of matching URLs.
-        val tags = existing[item.url].orEmpty().flatMapTo(linkedSetOf()) { it.tagIds }
-        val folderId = if (autoGroup && item.folderId != null) catalog.resolve(item.folderId, targetId)
-            else targetId
-        item.copy(folderId = folderId, tagIds = tags)
+    val placements = PlacementImport(if (merge) local.entries else emptyList(), parsed.entries)
+    val incoming = mutableListOf<BookmarkItem>()
+    val mapped = mutableMapOf<String, String>()
+    val reserved = parsed.items.mapTo(mutableSetOf()) { it.id }
+    parsed.items.forEach { item ->
+        // HTML is untrusted: an embedded ID must never retarget an existing launcher shortcut
+        // to a different URL or turn a local document into a web link, even in replace mode.
+        var id = item.id
+        var attempt = 0
+        while (byId[id]?.url?.let { it != item.url } == true || (id != item.id && id in reserved)) {
+            id = importId("conflict", item.id, item.url, (attempt++).toString())
+        }
+        reserved += id
+        mapped[item.id] = id
+        val current = byId[id]
+        if (merge && current != null) return@forEach
+        // Browser HTML deliberately contains no icons, tags, browser packages or local files.
+        // Keep known local settings on a same-ID round trip, without coalescing distinct accounts.
+        val original = current ?: item.copy(id = id, tagIds = if (item.id in parsed.nativeHtmlIds) emptySet()
+            else tagsByUrl[item.url].orEmpty())
+        incoming += original.copy(title = item.title)
     }
-    return ImportPlan(incoming, retained, local.tags, catalog.folders)
+    val catalog = FolderImport(local.folders, if (autoGroup) parsed.folders else emptyList(), matchIds = false)
+    val targetId by lazy { catalog.destination(destinationFolder) }
+    if (autoGroup && parsed.items.isNotEmpty() && retained.isEmpty()) {
+        // Restore empty exported folders as well when rebuilding the collection.
+        parsed.folders.forEach { catalog.resolve(it.id, targetId) }
+    }
+    parsed.entries.forEachIndexed { index, entry ->
+        placements.add(entry.copy(bookmarkId = mapped.getValue(entry.bookmarkId), sortOrder = index),
+            explicitTarget = destinationFolder != null || !autoGroup) {
+            if (autoGroup && entry.folderId != null) catalog.resolve(entry.folderId, targetId) else targetId
+        }
+    }
+    // A library-only bookmark remains unplaced on round trip. An explicit target requests a shortcut.
+    if (destinationFolder != null) {
+        val placed = parsed.entries.mapTo(mutableSetOf()) { it.bookmarkId }
+        parsed.items.filterNot { it.id in placed }.forEach { item ->
+            placements.add(BookmarkEntry(importId("home", item.id), mapped.getValue(item.id),
+                sortOrder = parsed.entries.size, createdAt = item.createdAt), explicitTarget = true) { targetId }
+        }
+    }
+    return placements.plan(incoming, retained, local.tags, catalog.folders)
 }
 
 private fun mergeBackup(local: LibrarySnapshot, parsed: ParsedImport): ImportPlan {
@@ -100,8 +145,46 @@ private fun mergeBackup(local: LibrarySnapshot, parsed: ParsedImport): ImportPla
         val additions = updates[item.id] ?: return@map item
         item.copy(tagIds = item.tagIds + additions, updatedAt = updatedAt)
     }
-    return ImportPlan(incoming, retained, tags, mergedFolders, updates.size)
+    val placements = PlacementImport(local.entries, parsed.entries)
+    parsed.entries.forEach { entry -> placements.add(entry) { entry.folderId?.let(destinations::getValue) } }
+    return placements.plan(incoming, retained, tags, mergedFolders, updates.size)
 }
+
+/** The same shortcut imported again keeps its live position. An ID clash between different
+ * bookmarks gets a stable alternative rather than losing one of the two references. */
+private class PlacementImport(private val local: List<BookmarkEntry>, sourceEntries: List<BookmarkEntry>) {
+    private val occupied = local.associateBy { it.entryId }.toMutableMap()
+    private val reserved = sourceEntries.mapTo(mutableSetOf(), BookmarkEntry::entryId)
+    private val additions = mutableListOf<BookmarkEntry>()
+
+    fun add(source: BookmarkEntry, explicitTarget: Boolean = false, destination: () -> String?) {
+        var id = source.entryId
+        var attempt = 0
+        while (true) {
+            val other = occupied[id] ?: break
+            if (other.bookmarkId == source.bookmarkId && (!explicitTarget || other.folderId == destination())) return
+            do {
+                id = importId("collision", source.entryId, source.bookmarkId, (attempt++).toString())
+            } while (id in reserved)
+        }
+        val added = source.copy(entryId = id, folderId = destination(), sortOrder = local.size + source.sortOrder)
+        additions += added
+        occupied[id] = added
+    }
+
+    fun plan(incoming: List<BookmarkItem>, retained: List<BookmarkItem>, tags: List<BookmarkTag>,
+             folders: List<BookmarkFolder>, updated: Int = 0): ImportPlan {
+        // Append new references in their source manual order. Existing slots are never shuffled.
+        val entries = LibraryEntries.normalize(local + additions)
+        val library = LibraryEntries.project(LibrarySnapshot(incoming + retained, tags, folders, entries))
+        return ImportPlan(library.bookmarks.take(incoming.size), library.bookmarks.drop(incoming.size),
+            tags, folders, entries, additions.size, updated)
+    }
+}
+
+internal fun importId(vararg fields: String): String = UUID.nameUUIDFromBytes(
+    fields.joinToString("\u0000", prefix = "WebShortcuts import ID\u0000").toByteArray(Charsets.UTF_8)
+).toString()
 
 /** Resolve siblings by name, never by a flattened path. Only ZIP IDs identify existing folders. */
 private class FolderImport(

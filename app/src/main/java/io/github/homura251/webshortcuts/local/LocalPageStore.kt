@@ -56,6 +56,14 @@ class LocalPageStore(context: Context) {
 
     fun exportFile(fileName: String): File? = resolve(fileName)
 
+    /** A duplicate is independently deletable. Stream large archives instead of buffering a second copy. */
+    suspend fun duplicate(fileName: String): String = withContext(Dispatchers.IO) {
+        val source = resolve(fileName) ?: throw IOException("本地网页已不可用，无法创建副本")
+        val name = newName(typeForFileName(fileName))
+        source.inputStream().use { input -> write(name, input) { coroutineContext.ensureActive() } }
+        name
+    }
+
     /** Backup preview can reject malformed content without mutating private storage. */
     fun validateBytes(fileName: String, bytes: ByteArray) {
         require(isSafeFileName(fileName)) { "本地网页文件名无效" }

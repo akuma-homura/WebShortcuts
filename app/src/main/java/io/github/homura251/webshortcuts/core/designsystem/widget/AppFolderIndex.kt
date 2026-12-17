@@ -40,6 +40,7 @@ import io.github.homura251.webshortcuts.core.designsystem.rules.appSegmentShapes
 import io.github.homura251.webshortcuts.core.designsystem.theme.AppSpacing
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.LibraryFolders
+import io.github.homura251.webshortcuts.ui.DirectoryActions
 import io.github.homura251.webshortcuts.ui.OrderTarget
 import io.github.homura251.webshortcuts.ui.ReorderUiState
 import io.github.homura251.webshortcuts.ui.SortActions
@@ -65,7 +66,7 @@ internal fun AppFolderIndex(
     onOpen: (String) -> Unit,
     onUngrouped: () -> Unit,
     enabled: Boolean,
-    onManage: () -> Unit,
+    directory: DirectoryActions,
     onSort: () -> Unit,
     onCreate: () -> Unit,
     inlineOrder: ReorderUiState? = null,
@@ -90,9 +91,9 @@ internal fun AppFolderIndex(
         else inlineOrder.orderedIds.mapNotNull(folderById::get)
     }
     val drag = rememberFolderDragState(
-        listState, folders, displayed, enabled, inlineOrder, sortActions, onMoveFolder,
+        listState, folders, displayed, enabled, inlineOrder, sortActions, onMoveFolder, directory,
     )
-    AppFolderDragViewport(drag) {
+    AppFolderDragViewport(drag, directory = directory) {
         LazyColumn(
             state = listState,
             userScrollEnabled = inlineOrder == null,
@@ -124,7 +125,7 @@ internal fun AppFolderIndex(
                     }
                 }
             }
-            item(key = "folder:actions") {
+            val header: @Composable () -> Unit = {
                 AppFolderDropHeader(drag) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -148,14 +149,15 @@ internal fun AppFolderIndex(
                             ExpressiveTonalIconButton(
                                 onClick = onSort, enabled = enabled, modifier = Modifier.testTag("folder_sort"),
                             ) { Icon(AppSymbols.Sort, stringResource(R.string.folder_sort)) }
-                            ExpressiveTonalButton(
-                                onClick = onManage, enabled = enabled, modifier = Modifier.testTag("folder_manage"),
-                                contentPadding = PaddingValues(horizontal = AppSpacing.related),
-                            ) { Text(stringResource(R.string.folder_manage_short)) }
+                            ExpressiveTonalIconButton(
+                                onClick = directory.showMenu, enabled = enabled, modifier = Modifier.testTag("directory_menu"),
+                            ) { Icon(AppSymbols.MoreVert, stringResource(R.string.directory_menu)) }
                         }
                     }
                 }
             }
+            if (drag.options != null) stickyHeader(key = "folder:actions") { header() }
+            else item(key = "folder:actions") { header() }
             if (error != null) {
                 item(key = "folder:drag-error") {
                     Text(error, modifier = Modifier.testTag("folder_move_error"),

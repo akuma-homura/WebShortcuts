@@ -37,15 +37,26 @@ data class BookmarkItem(
     val browserPackage: String? = null,
     val localFileName: String? = null,
     val localDisplayName: String? = null,
-    /** A bookmark has one location, independent of its zero or more tags. Null means unfiled. */
+    /** Compatibility projection for the editor and pre-v7 callers. Entries own actual locations. */
     val folderId: String? = null,
 ) {
     val isLocal: Boolean get() = sourceType != BookmarkSourceType.WEB
 }
+
+/** A location is not a bookmark. A null folder is a real shortcut in the unfiled directory. */
+data class BookmarkEntry(
+    val entryId: String = UUID.randomUUID().toString(),
+    val bookmarkId: String,
+    val folderId: String? = null,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+)
 
 /** Both catalogs and all associations form one persisted, observable transaction. */
 data class LibrarySnapshot(
     val bookmarks: List<BookmarkItem> = emptyList(),
     val tags: List<BookmarkTag> = emptyList(),
     val folders: List<BookmarkFolder> = emptyList(),
+    // Only legacy constructors infer locations. An explicit empty list means no shortcuts.
+    val entries: List<BookmarkEntry> = LibraryEntries.migrate(bookmarks),
 )

@@ -68,6 +68,26 @@ class BackupArchiveTest {
         assertRejected(base().apply { remove("bookmarks.json") })
     }
 
+    @Test fun damagedOrUnboundPlacementsCannotSilentlyBecomeUnfiledItems() {
+        val item = BookmarkItem("body", "Site", "https://example.test/")
+        val encoded = BookmarkCodec.encode(listOf(item))
+        fun bad(change: (JSONObject) -> Unit) {
+            val json = JSONObject(encoded)
+            val entry = json.getJSONArray("entries").getJSONObject(0)
+            change(entry)
+            assertRejected(base().apply { this["bookmarks.json"] = json.toString().toByteArray() })
+        }
+        bad { it.put("bookmarkId", "missing") }
+        bad { it.put("folderId", "missing") }
+        bad { it.remove("folderId") }
+        bad { it.put("entryId", "") }
+        bad { it.put("sortOrder", 1) }
+        bad { it.put("createdAt", -1) }
+        val duplicate = JSONObject(encoded)
+        duplicate.getJSONArray("entries").let { it.put(JSONObject(it.getJSONObject(0).toString()).put("sortOrder", 1)) }
+        assertRejected(base().apply { this["bookmarks.json"] = duplicate.toString().toByteArray() })
+    }
+
     @Test fun invalidImagePathsCannotBeSilentlyDroppedByTheLegacyCodec() {
         val json = JSONObject(BookmarkCodec.encode(listOf(BookmarkItem(title = "Site", url = "https://example.com/"))))
         json.getJSONArray("bookmarks").getJSONObject(0).put("autoImagePath", "../../outside.png")

@@ -52,4 +52,36 @@ class FolderDragRulesTest {
         assertEquals(0f, edgeScrollFraction(300f, 300f, 40f), 0.001f)
         assertEquals(0f, edgeScrollFraction(-5f, 300f, 40f), 0.001f)
     }
+
+    @Test fun accessibilitySkipsNonSiblingsInPathSearchResults() {
+        val slots = siblingSlots(folders, listOf("b", "child", "a", "leaf", "c"))
+        assertEquals(SiblingSlots(next = 2), slots["b"])
+        assertEquals(SiblingSlots(previous = 0, next = 4), slots["a"])
+        assertEquals(SiblingSlots(previous = 2), slots["c"])
+        assertEquals(SiblingSlots(), slots["child"])
+        assertEquals(SiblingSlots(), slots["leaf"])
+    }
+
+    @Test fun breadcrumbResolvesIdsNotPathSeparatorsOrRepeatedNames() {
+        val renamed = folders.map { it.copy(name = "a / b") }
+        assertEquals(listOf("a", "child", "leaf"), directoryTrail(renamed.reversed(), "leaf").map { it.id })
+        assertEquals(emptyList<BookmarkFolder>(), directoryTrail(renamed, "missing"))
+        assertEquals(emptyList<BookmarkFolder>(), directoryTrail(renamed, null))
+    }
+
+    @Test fun springExpansionOnlyShowsOpenedBranchesAndStopsCycles() {
+        val cycle = listOf(a.copy(parentId = leaf.id), child, leaf, b)
+        val branches = cycle.groupBy { it.parentId }
+        assertEquals(listOf(a, child), expandedFolderTargets(a, branches, emptySet()))
+        assertEquals(listOf(a, child, leaf), expandedFolderTargets(a, branches, setOf("child", "leaf")))
+    }
+
+    @Test fun fullDepthImportsNeverNeedRecursiveLayoutOrPathParsing() {
+        val titles = (1..2000).map { depth ->
+            BookmarkFolder("folder-$depth", "资料 / $depth", if (depth == 1) null else "folder-${depth - 1}")
+        }
+        assertEquals(titles, directoryTrail(titles.reversed(), "folder-2000"))
+        assertEquals(titles, expandedFolderTargets(titles.first(), titles.groupBy { it.parentId },
+            titles.mapTo(mutableSetOf()) { it.id }))
+    }
 }

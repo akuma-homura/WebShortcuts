@@ -30,7 +30,8 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
     var quickRow: LayoutCoordinates? = null
     var reverseQuickScroll = false
     var quickScroll: LazyListState? = null
-    var select: (String) -> Unit = {}
+    var showMenu: (String) -> Unit = {}
+    private var canReorder = false
     var horizontalContentPadding = 0f
     private var pendingOrder: List<String>? = null
     private var grabOffset = Offset.Zero
@@ -53,7 +54,9 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
     override fun begin(id: String, point: Offset): Boolean {
         val item = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return false
         grabOffset = item.center() - gridPoint(point)
-        return actions.beginDrag(ids)
+        // A stationary long press must still open its menu if sorting cannot start.
+        canReorder = actions.beginDrag(ids)
+        return true
     }
 
     private fun layoutReady(): Boolean {
@@ -99,6 +102,7 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
     }
 
     override fun preview() {
+        if (!canReorder) return
         val id = draggedId ?: return
         hoveredKey = dropKey()
         if (hoveredKey != null || !layoutReady()) return
@@ -152,10 +156,11 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
 
     override fun release(id: String) {
         if (!moved) {
-            actions.cancel()
-            if (sourceAt(pointer) == id) select(id)
+            if (canReorder) actions.cancel()
+            if (canReorder || canStart) showMenu(id)
             return
         }
+        if (!canReorder) return
         val target = dropTargets[dropKey()]
         val order = pendingOrder ?: ids
         val slot = if (target == null) reorderIndex(order.size) else null
@@ -181,6 +186,7 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
     fun unregisterDropTarget(key: String) { dropTargets.remove(key) }
 
     override fun reset() {
+        canReorder = false
         pendingOrder = null
         hoveredKey = null
     }
@@ -195,13 +201,13 @@ internal fun rememberBookmarkDragState(
     canStart: Boolean,
     draft: ReorderUiState?,
     actions: SortActions,
-    onSelect: (String) -> Unit,
+    onShowMenu: (String) -> Unit,
 ): BookmarkDragState {
     val drag = remember(grid) { BookmarkDragState(grid) }
     val sidePadding = with(LocalDensity.current) { AppSpacing.page.roundToPx().toFloat() }
     SideEffect {
         drag.horizontalContentPadding = sidePadding
-        drag.select = onSelect
+        drag.showMenu = onShowMenu
     }
     BindLibraryDrag(drag, ids, canStart, draft, actions)
     return drag

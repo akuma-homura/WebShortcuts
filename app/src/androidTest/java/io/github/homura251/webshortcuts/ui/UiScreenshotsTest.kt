@@ -42,7 +42,7 @@ class UiScreenshotsTest {
         val resolver = IconResolver(context, IconStore(context), processor)
         val uiState = mutableStateOf(HomeUiState(loading = false))
         val darkTheme = mutableStateOf(false)
-        val appearance = mutableStateOf(AppearancePreferences(dynamicColor = false))
+        val appearance = mutableStateOf(AppearancePreferences(dynamicColor = false, layoutMode = LayoutMode.LIST))
         val source = landscapeFixture()
         val fit = processor.normalize(source, centerCrop = false)
         val cropped = processor.normalize(source, centerCrop = true)

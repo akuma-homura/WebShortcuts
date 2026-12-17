@@ -124,12 +124,16 @@ internal fun SortingSheet(home: HomeUiState, target: OrderTarget, query: String,
     }), onDismiss) {
         val available = !home.loading && home.error == null && !home.transferBusy && !home.selectionMode && !home.tagSaving && !home.folderSaving
         val count = if (target == OrderTarget.BOOKMARKS) {
-            LibraryTags.filter(home.bookmarks, home.tags, home.query, home.tagFilter).count {
-                (home.activeFolder == null || it.folderId == home.activeFolder?.id) && when (home.sourceFilter) {
+            val visible = LibraryTags.filter(home.bookmarks, home.tags, home.query, home.tagFilter).filter {
+                when (home.sourceFilter) {
                     SourceFilter.ALL -> true
                     SourceFilter.WEB -> !it.isLocal
                     SourceFilter.LOCAL -> it.isLocal
                 }
+            }
+            if (home.activeFolder == null) visible.size else {
+                val ids = visible.mapTo(mutableSetOf()) { it.id }
+                home.entries.count { it.folderId == home.activeFolder?.id && it.bookmarkId in ids }
             }
         } else if (target == OrderTarget.FOLDERS) {
             visibleFolders(home.folders, home.activeFolder, query).size
@@ -291,7 +295,9 @@ internal fun ColumnScope.SortingContent(
             }
         }
     }
-    if (manual) {
+    if (manual && folders) {
+        Text(stringResource(R.string.folder_manual_hint), style = MaterialTheme.typography.bodyMedium)
+    } else if (manual) {
         ExpressiveButton(
             onClick = onOrganize,
             enabled = enabled && canOrganize,
@@ -427,11 +433,14 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
     val sidePadding = with(LocalDensity.current) { 16.dp.toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val sortingBookmarks = draft.target == OrderTarget.BOOKMARKS
-    val bookmarks = remember(home.bookmarks) { home.bookmarks.associateBy { it.id } }
+    val bookmarks = remember(home.bookmarks, home.entries, draft.folder) {
+        val byId = home.bookmarks.associateBy { it.id }
+        if (draft.folder == null) byId else home.entries.associate { it.entryId to byId[it.bookmarkId] }
+    }
     val tags = remember(home.tags) { home.tags.associateBy { it.id } }
     val folderPaths = remember(home.folders) { LibraryFolders.displayPaths(home.folders) }
-    val counts = remember(home.bookmarks, draft.target) {
-        if (draft.target == OrderTarget.FOLDERS) LibraryOrdering.folderCounts(home.bookmarks)
+    val counts = remember(home.bookmarks, home.entries, draft.target) {
+        if (draft.target == OrderTarget.FOLDERS) LibraryOrdering.entryCounts(home.entries)
         else LibraryOrdering.tagCounts(home.bookmarks)
     }
     val surfaces = AppTheme.surfaces
@@ -588,6 +597,7 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
                             scheme.secondaryContainer,
                             size = 36.dp,
                             modifier = Modifier.padding(start = 8.dp),
+                            rowId = id,
                         )
                     }
                     Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {

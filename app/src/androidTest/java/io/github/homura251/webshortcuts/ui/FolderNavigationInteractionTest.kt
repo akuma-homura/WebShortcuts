@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.LibraryEntries
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.FolderDestination
@@ -32,6 +34,8 @@ import io.github.homura251.webshortcuts.transfer.TransferFormat
 import io.github.homura251.webshortcuts.transfer.TransferPhase
 import io.github.homura251.webshortcuts.transfer.TransferUiState
 import io.github.homura251.webshortcuts.ui.theme.WebShortcutsTheme
+import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
+import io.github.homura251.webshortcuts.ui.theme.LayoutMode
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -63,7 +67,10 @@ class FolderNavigationInteractionTest {
                 tagIds = if (index == 1 || index == 2) setOf("learn") else emptySet(),
             )
         }
-        compose.showLibrary(HomeUiState(loading = false, bookmarks = items, folders = folders, tags = listOf(BookmarkTag("learn", "学习"))))
+        val entries = LibraryEntries.migrate(items)
+        fun key(index: Int) = entries.single { it.bookmarkId == "page-$index" }.entryId
+        compose.showLibrary(HomeUiState(loading = false, bookmarks = items, folders = folders,
+            tags = listOf(BookmarkTag("learn", "学习"))), layout = LayoutMode.LIST)
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         compose.onNodeWithTag("nav_bookmarks").assert(tab).assertIsSelected()
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
@@ -81,23 +88,39 @@ class FolderNavigationInteractionTest {
         compose.onAllNodesWithTag("library_title").assertAny(hasText("开发文档"))
         compose.onNodeWithTag("nav_folders").assertIsSelected()
         compose.onNodeWithTag("add_bookmark").assertIsEnabled()
-        compose.onNodeWithTag("bookmark_card_page-1").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("bookmark_card_page-2").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_collection").performScrollToKey(key(1))
+        compose.onNodeWithTag("bookmark_card_${key(1)}").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_${key(2)}").assertDoesNotExist()
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodesWithTag("bookmark_icon_page-1", useUnmergedTree = true)
+            compose.onAllNodesWithTag("bookmark_icon_${key(1)}", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
         compose.capture("home_screen", "18_folder_home.png")
         compose.onNodeWithTag("card_tag_learn").performScrollTo().performClick()
         compose.onAllNodesWithTag("library_title").assertAny(hasText("开发文档"))
-        compose.onNodeWithTag("bookmark_card_page-0").assertDoesNotExist()
-        compose.onNodeWithTag("bookmark_card_page-2").assertDoesNotExist()
-        compose.onNodeWithTag("bookmark_card_page-1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_${key(0)}").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_${key(2)}").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_${key(1)}").performScrollTo().assertIsDisplayed()
         compose.capture("home_screen", "33_folder_label_filter.png")
+    }
+
+    @Test fun collapsedPathLetsTheUserJumpDirectlyToAnAncestorAndRoot() {
+        val folders = listOf(
+            BookmarkFolder("first", "工作"), BookmarkFolder("second", "资料", "first"),
+            BookmarkFolder("third", "参考", "second"), BookmarkFolder("last", "常用", "third"),
+        )
+        compose.showLibrary(HomeUiState(loading = false, folders = folders,
+            page = HomePage.FOLDERS, folder = FolderRoute("last")))
+        compose.onNodeWithTag("breadcrumb_more").assertWidthIsAtLeast(48.dp).performTouchInput { click() }
+        compose.onNodeWithTag("breadcrumb_path_second").performScrollTo().performClick()
+        compose.onNodeWithTag("breadcrumb_current").assertTextContains("资料")
+        compose.onNodeWithTag("breadcrumb_root").assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+        compose.onNodeWithTag("folder_open_first").assertExists()
+        compose.onNodeWithTag("folder_back").assertDoesNotExist()
     }
 }
 
-private fun ComposeContentTestRule.showLibrary(initial: HomeUiState, darkTheme: Boolean = false) {
+private fun ComposeContentTestRule.showLibrary(initial: HomeUiState, darkTheme: Boolean = false, layout: LayoutMode = LayoutMode.GRID) {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val resolver = IconResolver(context, IconStore(context), IconProcessor())
     setContent {
@@ -105,6 +128,7 @@ private fun ComposeContentTestRule.showLibrary(initial: HomeUiState, darkTheme: 
         WebShortcutsTheme(darkTheme = darkTheme, dynamicColor = false) {
             WebShortcutsApp(
                 home, resolver, remember { SnackbarHostState() },
+                appearance = AppearancePreferences(layoutMode = layout),
                 onQueryChange = { home = home.copy(query = it) }, onAdd = {}, onEdit = {}, onOpen = {}, onPin = {},
                 onUpdateShortcut = {}, onRefresh = {}, onRefreshAll = {}, onDelete = {},
                 onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
@@ -159,13 +183,12 @@ class FolderLargeTextInteractionTest {
         compose.onNodeWithTag("folder_index").performScrollToKey("folder:id:id-2000")
         assertAboveControls("folder_open_id-2000", "add_bookmark")
         compose.onNodeWithTag("folder_open_id-2000").performTouchInput { click() }
-        compose.onNodeWithTag("bookmark_collection").performScrollToKey("page-1")
-        assertAboveControls("bookmark_card_page-1", "add_bookmark")
-        compose.onNodeWithTag("bookmark_menu_page-1").performTouchInput { click() }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodes(isPopup()).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithTag("select_bookmark_page-1").assertExists()
+        val lastEntry = LibraryEntries.migrate(items).single { it.bookmarkId == "page-1" }.entryId
+        compose.onNodeWithTag("bookmark_collection").performScrollToKey(lastEntry)
+        assertAboveControls("bookmark_card_$lastEntry", "add_bookmark")
+        compose.onNodeWithTag("bookmark_card_$lastEntry").performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("library_context_menu").assertIsDisplayed()
+        compose.onNodeWithTag("select_bookmark_$lastEntry").performScrollTo().assertIsDisplayed()
     }
 
     private fun assertAboveControls(rowTag: String, addTag: String) {

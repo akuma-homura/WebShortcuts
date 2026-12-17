@@ -128,10 +128,14 @@ internal fun ColumnScope.TagFilterContent(state: HomeUiState, onChange: (TagFilt
     val folder = state.activeFolder
     val scoped = folder != null || state.query.isNotBlank() || state.sourceFilter != SourceFilter.ALL
     // Show the choices available before applying tags. The panel's own query searches tag names only.
-    val candidates = remember(state.bookmarks, state.tags, state.query, state.sourceFilter, folder) {
-        if (!scoped) state.bookmarks
-        else LibraryTags.filter(state.bookmarks, state.tags, state.query, TagFilter()).filter { item ->
-            (folder == null || item.folderId == folder.id) && when (state.sourceFilter) {
+    val candidates = remember(state.bookmarks, state.entries, state.tags, state.query, state.sourceFilter, folder) {
+        val scopedItems = if (folder == null) state.bookmarks else {
+            val byId = state.bookmarks.associateBy { it.id }
+            state.entries.filter { it.folderId == folder.id }.mapNotNull { byId[it.bookmarkId] }
+        }
+        if (!scoped) scopedItems
+        else LibraryTags.filter(scopedItems, state.tags, state.query, TagFilter()).filter { item ->
+            when (state.sourceFilter) {
                 SourceFilter.ALL -> true
                 SourceFilter.WEB -> !item.isLocal
                 SourceFilter.LOCAL -> item.isLocal

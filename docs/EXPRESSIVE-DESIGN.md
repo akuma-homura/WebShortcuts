@@ -34,7 +34,8 @@
 | 弹窗、底部面板与主题徽章 | `ExpressiveModalSheet`、`SheetHeader`、`ExpressiveHeroEmblem`、`ExpressiveAlertDialog` | 底部面板统一 `canvas` 底色与胶囊拖拽条；徽章采用官方 `MaterialShapes.Cookie9Sided` |
 | 真实任务加载与进度反馈 | `ExpressiveLoading`、`ExpressiveProgressBar` | 封装 `ContainedLoadingIndicator` 与 `LinearWavyProgressIndicator`，仅在任务执行期间启用 |
 | 收藏/文件夹顶级导航与标题 | `AppLibraryBar`、`AppLibraryTopBar`、`AppLibraryScaffold`、`AppLibraryActions` | 底部 `HorizontalFloatingToolbar` 胶囊和独立新增按钮预留布局空间；页签有 Tab/selected 语义；紧凑高度与大字体自动适配标题；业务只传语义与回调 |
-| 独立文件夹目录与创建 | `AppFolderIndex`、`AppFolderManager`、`AppCreateFolderDialog` | 搜索、统计、未归档、空目录、管理与排序都在完整页面；目录惰性渲染至 2000 项；列表首尾圆角遵循集中规则，创建只在明确确认后执行 |
+| 目录就地管理 | `AppFolderIndex`、`AppDirectoryTrail`、`AppDirectoryMenu`、`AppFolderOperation` | 同一目录中点击进入、长按松手操作、继续移动拖拽；不再复制一份管理列表。深层路径保留根入口并折叠祖先；弹窗只处理输入、目标选择和删除确认。 |
+| 拖拽与上下文菜单 | `AppFolderDragViewport`、`AppSpringFolders`、`AppContextMenu` | 原容器始终拥有手势；悬停展开不改变当前路由，手指离开时按实际落点提交。长按空白区只响应未被子控件消费的按下；TalkBack 可调用菜单与同级移动。 |
 | 导入目标、空目录 | `AppFolderPicker`、`AppFolderDestination`、`AppEmptyFolder` | 文件夹独立于标签，选择器按真实 ID 与完整路径显示；导入选择器保持事务性弹层，搜索或暂存新名称不会创建目录；确认导入后落盘；详情空状态与无搜索结果区分 |
 | 导入主按钮、统计与辅助信息 | `AppImportButton`、`AppTransferText` | 用语义角色确定层级，不向业务暴露颜色、形状、字阶或动画参数 |
 
@@ -51,4 +52,4 @@
 
 ## 5. 实施范围
 
-本轮迁移了共享字阶/形状/间距、连贯选择、列表几何、拖动效果和全应用图标，新增独立文件夹页面、底部胶囊导航、上下文新增操作与导入语义控件。页面结构参考 Next Player 的目录与顶级导航模式，以本项目组件和主题独立实现。既有业务页面的剩余布局仍经兼容入口使用原共享组件；本轮未重写全部历史页面为 `feature/*`。后续新增业务应直接组合 `core/designsystem/widget`，保持同一套主题、规则和动效策略。
+本轮迁移了共享字阶/形状/间距、连贯选择、列表几何、拖动效果和全应用图标，新增文件夹浏览与就地操作、底部胶囊导航、上下文新增操作与导入语义控件。页面结构参考 Next Player 的目录与顶级导航模式，以本项目组件和主题独立实现。既有业务页面的剩余布局仍经兼容入口使用原共享组件；本轮未重写全部历史页面为 `feature/*`。后续新增业务应直接组合 `core/designsystem/widget`，保持同一套主题、规则和动效策略。

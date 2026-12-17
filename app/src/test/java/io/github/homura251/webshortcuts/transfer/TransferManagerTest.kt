@@ -8,9 +8,13 @@ import android.graphics.Color
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.AppContainer
+import io.github.homura251.webshortcuts.data.BookmarkEntry
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.BookmarkRepository
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.data.IconSourceMode
+import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.icons.CropRect
 import io.github.homura251.webshortcuts.local.LocalPageStore
 import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
@@ -119,22 +123,25 @@ class TransferManagerTest {
         }
     }
 
-    @Test fun htmlMergeSkipsExactNormalizedUrlsWithoutTouchingExistingIcons() = runBlocking {
+    @Test fun htmlMergeKeepsDistinctTitlesForOneNormalizedUrlWithoutTouchingExistingIcons() = runBlocking {
         val original = seed()
         val html = html("<DT><A HREF='https://EXAMPLE.com:443/'>Other title</A>" +
             "<DT><H3>Folder</H3><DL><DT><A HREF='https://example.com/path'>新页面</A></DL>" +
             "<DT><A HREF='javascript:bad()'>Bad</A>")
         val token = token()
         val preview = manager.prepareImport(Uri.fromFile(html), token) {}
-        assertEquals(1, preview.newCount)
-        assertEquals(1, preview.duplicateCount)
+        assertEquals(2, preview.newCount)
+        assertEquals(0, preview.duplicateCount)
         assertEquals(1, preview.skippedCount)
         assertEquals(0, preview.tagUpdatedCount)
-        assertEquals(1, preview.newFolderCount)
+        assertEquals(2, preview.newFolderCount)
         manager.commitImport(token, ImportMode.MERGE, false) {}
         val retained = container.repository.find(original.id)!!
         assertEquals(original, retained)
-        val added = container.repository.snapshot().first()
+        val imported = container.repository.snapshot()
+        assertEquals(2, imported.count { it.url == original.url })
+        assertNotEquals(retained.id, imported.single { it.title == "Other title" }.id)
+        val added = imported.single { it.title == "新页面" }
         assertTrue(container.repository.library.value.tags.isEmpty())
         assertEquals("Folder", container.repository.library.value.folders.single { it.id == added.folderId }.name)
         assertEquals("新页面", added.title)
@@ -320,14 +327,26 @@ class TransferManagerTest {
         val web = BookmarkItem(title = "Work", url = "https://example.com/", browserPackage = "com.chrome.beta")
         val otherAccount = web.copy(id = token(), browserPackage = "org.mozilla.firefox")
         val originals = listOf(web, otherAccount, html, mhtml)
-        container.repository.replaceAll(originals)
+        val folders = listOf(BookmarkFolder("saved", "Saved"), BookmarkFolder("archive", "Archive", "saved"))
+        val entries = listOf(
+            BookmarkEntry("web", web.id, null, 0), BookmarkEntry("web2", web.id, "saved", 1),
+            BookmarkEntry("web3", web.id, "saved", 0), BookmarkEntry("html", html.id, "saved", 2),
+            BookmarkEntry("html2", html.id, "archive", 0), BookmarkEntry("mhtml", mhtml.id, "archive", 1),
+        )
+        container.repository.replaceAll(LibrarySnapshot(originals, folders = folders, entries = entries))
         val backup = backup()
         container.repository.replaceAll(emptyList())
         pages.delete(html.localFileName!!); pages.delete(mhtml.localFileName!!)
         val token = token()
-        assertEquals(4, manager.prepareImport(Uri.fromFile(backup), token) {}.itemCount)
+        val preview = manager.prepareImport(Uri.fromFile(backup), token) {}
+        assertEquals(4, preview.itemCount)
+        assertEquals(6, preview.entryCount)
         manager.commitImport(token, ImportMode.REPLACE, false) {}
-        val restored = container.repository.snapshot()
+        val resumed = BookmarkRepository(context).librarySnapshot()
+        assertEquals(entries, resumed.entries)
+        assertEquals(folders, resumed.folders)
+        assertEquals(container.repository.librarySnapshot(), resumed)
+        val restored = resumed.bookmarks
         assertEquals(originals.map { it.id }, restored.map { it.id })
         assertEquals(listOf("com.chrome.beta", "org.mozilla.firefox"), restored.filterNot { it.isLocal }.map { it.browserPackage })
         val restoredHtml = restored.first { it.id == html.id }
@@ -338,6 +357,34 @@ class TransferManagerTest {
         assertArrayEquals(archiveBytes, pages.resolve(restoredArchive.localFileName!!)!!.readBytes())
         assertEquals("资料.htm", restoredHtml.localDisplayName)
         assertEquals("", restoredArchive.url)
+    }
+
+    @Test fun htmlRestoresRepeatedReferencesAfterReopeningPreviewWithoutReplacingLocalAssets() = runBlocking {
+        val item = seed().copy(browserPackage = "org.mozilla.firefox", folderId = "folder")
+        val folder = BookmarkFolder("folder", "Source")
+        val first = BookmarkEntry("one", item.id, "folder", 0)
+        val second = BookmarkEntry("two", item.id, "folder", 1)
+        val original = LibrarySnapshot(listOf(item), folders = listOf(folder), entries = listOf(first, second))
+        container.repository.replaceAll(original)
+        val bytes = container.iconStore.exportBytes(item.customImagePath!!)!!
+        val export = manager.prepareExport(TransferFormat.BOOKMARKS_HTML, token()) {}
+        val html = File(context.cacheDir, "transfers/${export.token}/export.html")
+        container.repository.replaceAll(original.copy(entries = listOf(first)))
+        val t = token()
+        val preview = manager.prepareImport(Uri.fromFile(html), t) {}
+        assertEquals(0, preview.newCount)
+        assertEquals(1, preview.newEntryCount)
+        assertEquals(listOf("Source"), preview.groupNames)
+        val resumed = TransferManager(context, container.repository, container.iconStore, container.themePreferences,
+            container.shortcutPublisher, container.mutationMutex)
+        assertEquals(preview, resumed.restoreImport(t) {})
+        assertEquals(1, resumed.commitImport(t, ImportMode.MERGE, false) {}.addedEntries)
+        assertEquals(original, BookmarkRepository(context).librarySnapshot())
+        resumed.commitImport(t, ImportMode.REPLACE, false) {}
+        val replaced = BookmarkRepository(context).librarySnapshot()
+        assertEquals(listOf(first, second), replaced.entries)
+        assertEquals(item.browserPackage, replaced.bookmarks.single().browserPackage)
+        assertArrayEquals(bytes, container.iconStore.exportBytes(replaced.bookmarks.single().customImagePath!!)!!)
     }
 
     @Test fun missingLocalDocumentStopsFullBackupAndPreservesTheCollection() = runBlocking {

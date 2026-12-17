@@ -4,11 +4,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -110,7 +110,7 @@ class BookmarkLifecycleTest {
         compose.onNodeWithTag("bookmark_collection").performScrollToNode(hasText(originalTitle))
         compose.onNodeWithText(originalTitle).assertIsDisplayed()
         openMenu(originalTitle)
-        compose.onNodeWithText(context.getString(R.string.edit_bookmark)).performClick()
+        compose.onNodeWithText(context.getString(R.string.edit_bookmark)).performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 5_000) { viewModel.state.value.editor?.id == created.id }
         assertEquals(IconSourceMode.GENERATED, viewModel.state.value.editor?.mode)
         replaceField(R.string.url_label, editedUrl)
@@ -140,7 +140,7 @@ class BookmarkLifecycleTest {
         assertPersisted(created.id, editedTitle, editedUrl)
 
         openMenu(editedTitle)
-        compose.onNodeWithText(context.getString(R.string.delete_bookmark)).performClick()
+        compose.onNodeWithText(context.getString(R.string.delete_bookmark)).performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.delete_title, editedTitle)).assertIsDisplayed()
         assertNotNull("Showing confirmation must not delete a bookmark", persisted(created.id))
         compose.onNodeWithText(context.getString(R.string.delete)).performClick()
@@ -199,12 +199,10 @@ class BookmarkLifecycleTest {
     }
 
     private fun openMenu(title: String) {
-        val description = context.getString(R.string.site_options, title)
-        compose.onNodeWithTag("bookmark_collection").performScrollToNode(hasContentDescription(description))
-        compose.onNodeWithContentDescription(description).performScrollTo().assertIsDisplayed().performClick()
-        // Popup windows attach outside the Activity's Compose root after the touch is dispatched.
+        compose.onNodeWithTag("bookmark_collection").performScrollToNode(hasText(title))
+        compose.onNodeWithText(title).performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.OnLongClick)
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodes(isPopup()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(context.getString(R.string.edit_bookmark)).fetchSemanticsNodes().isNotEmpty()
         }
     }
 

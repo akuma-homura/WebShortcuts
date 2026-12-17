@@ -7,7 +7,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
-/** Offline, bounded folder/hostname labels. Only paths to accepted bookmarks are registered. */
+/** Offline, bounded browser paths and hostname labels; our own exports can retain empty folders. */
 internal class HtmlImportGrouping {
     // Parent links avoid retaining a complete copy of every ancestor's name at every depth.
     class FolderPath internal constructor(
@@ -18,15 +18,18 @@ internal class HtmlImportGrouping {
 
     private val groups = linkedMapOf<String, BookmarkFolder>()
 
-    fun child(parent: FolderPath?, rawName: String): FolderPath? {
-        val name = clean(rawName)
+    fun child(parent: FolderPath?, rawName: String, native: Boolean = false): FolderPath? {
+        // An exported app name was already bounded. Don't collapse meaningful internal spaces
+        // or append a second digest when reimporting a previously shortened browser name.
+        val exact = native && rawName.length <= LibraryFolders.MAX_NAME && rawName.none(Char::isISOControl)
+        val name = if (exact) rawName.trim() else clean(rawName)
         if (name.isEmpty()) return parent
         val key = LibraryFolders.key(name)
         val seed = "WebShortcuts HTML folder\u0000${parent?.id.orEmpty()}\u0000$key"
         val id = UUID.nameUUIDFromBytes(seed.toByteArray(Charsets.UTF_8)).toString()
         // Reserve the generated suffix across files. A literal lookalike must not silently
         // merge with a long source folder that was abbreviated on an earlier import.
-        val label = if (name.length > LibraryFolders.MAX_NAME || GENERATED_SUFFIX.containsMatchIn(name)) {
+        val label = if (!exact && (name.length > LibraryFolders.MAX_NAME || GENERATED_SUFFIX.containsMatchIn(name))) {
             val suffix = digest(key).take(12)
             var end = minOf(name.length, LibraryFolders.MAX_NAME - suffix.length - 1)
             if (end in 1 until name.length && name[end - 1].isHighSurrogate() && name[end].isLowSurrogate()) end--
@@ -44,6 +47,11 @@ internal class HtmlImportGrouping {
             val host = rawHost.lowercase(Locale.ROOT).removeSuffix(".").removePrefix("www.")
             checkNotNull(child(null, host)) { "网站缺少可分组的域名" }
         }
+        register(leaf)
+        return leaf.id
+    }
+
+    fun register(leaf: FolderPath) {
         val missing = mutableListOf<FolderPath>()
         var cursor: FolderPath? = leaf
         while (cursor != null && cursor.id !in groups) {
@@ -53,7 +61,6 @@ internal class HtmlImportGrouping {
         missing.asReversed().forEach {
             groups[it.id] = BookmarkFolder(it.id, it.name, it.parent?.id)
         }
-        return leaf.id
     }
 
     fun folders(): List<BookmarkFolder> = groups.values.toList()

@@ -67,6 +67,7 @@ fun AppLibraryActions(
     onManage: () -> Unit,
     onAbout: () -> Unit,
     onManageTags: () -> Unit = {},
+    folderView: Boolean = false,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     if (selecting) {
@@ -111,11 +112,11 @@ fun AppLibraryActions(
                 modifier = Modifier.testTag("open_transfer"),
             )
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.folder_manage_title)) },
+                text = { Text(stringResource(if (folderView) R.string.directory_menu else R.string.directory_root)) },
                 leadingIcon = { Icon(AppSymbols.Folder, null) },
                 enabled = canManage,
                 onClick = { menuExpanded = false; onManage() },
-                modifier = Modifier.testTag("manage_folders"),
+                modifier = Modifier.testTag("open_directory_menu"),
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.manage_tags)) },

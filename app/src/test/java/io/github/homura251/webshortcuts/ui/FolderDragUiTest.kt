@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -39,6 +40,9 @@ class FolderDragUiTest {
     private val moved = mutableListOf<Pair<String, String?>>()
     private val saved = mutableListOf<List<String>>()
     private var opened = false
+    private val menus = mutableListOf<String>()
+    private var blankMenus = 0
+    private val directory = DirectoryActions(showMenu = { blankMenus++ }, showFolderMenu = { menus += it })
     private val actions = SortActions(
         beginFolderDrag = { ids ->
             draft = ReorderUiState(OrderTarget.FOLDERS, folders.map { it.id }, ids, inline = true, initialOrder = ids)
@@ -69,14 +73,14 @@ class FolderDragUiTest {
                     if (folder == null) {
                         FolderPage(
                             state, folders, {}, { opened = true }, {}, {},
-                            sortActions = actions, onMoveFolder = ::move,
+                            sortActions = actions, onMoveFolder = ::move, directory = directory,
                         )
                     } else {
                         BookmarkCollection(
                             state, resolver, LayoutMode.LIST, onQueryChange = {}, onAdd = {}, onLayoutChange = {},
                             onOpen = {}, onPin = {}, onEdit = {}, onRefresh = {}, onUpdateShortcut = {}, onDelete = {},
                             onClearRefreshSummary = {}, onOpenFolder = { opened = true },
-                            sortActions = actions, onMoveFolder = ::move,
+                            sortActions = actions, onMoveFolder = ::move, directory = directory,
                         )
                     }
                 }
@@ -123,6 +127,65 @@ class FolderDragUiTest {
         assertTrue(saved.isEmpty())
         assertTrue(moved.isEmpty())
         assertFalse(opened)
+    }
+
+    @Test fun accessibilityCanReorderSiblingsWithoutStartingATouchDrag() {
+        show()
+        val node = compose.onNodeWithTag("folder_open_a").fetchSemanticsNode()
+        val accessible = node.config[SemanticsActions.CustomActions]
+        val description = ApplicationProvider.getApplicationContext<Context>()
+            .getString(io.github.homura251.webshortcuts.R.string.organize_down)
+        compose.runOnIdle { assertTrue(accessible.single { it.label == description }.action()) }
+        assertEquals(listOf(listOf("b", "a")), saved)
+        assertTrue(menus.isEmpty())
+        assertTrue(moved.isEmpty())
+    }
+
+    @Test fun longReleaseOpensOnlyTheTouchedRowAndCancelsTheDraft() {
+        show()
+        hold("a")
+        assertTrue(menus.isEmpty())
+        release()
+        assertEquals(listOf("a"), menus)
+        assertEquals(0, blankMenus)
+        assertTrue(moved.isEmpty())
+        assertTrue(saved.isEmpty())
+        assertFalse(opened)
+    }
+
+    @Test fun holdingABlankAreaOpensOnlyTheDirectoryMenu() {
+        show()
+        val view = bounds("folder_index")
+        val blank = Offset(view.center.x, view.bottom - 24f)
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(blank); advanceEventTime(650) }
+        compose.mainClock.advanceTimeBy(650)
+        compose.waitForIdle()
+        assertNull(draft)
+        release()
+        assertEquals(1, blankMenus)
+        assertTrue(menus.isEmpty())
+        assertTrue(moved.isEmpty())
+    }
+
+    @Test fun hoveringAnEligibleFolderOpensItsChildrenWithoutNavigatingOrCommitting() {
+        show()
+        hold("b")
+        moveTo(bounds("folder_open_a").center)
+        compose.onNodeWithTag("spring_folder_row").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        moveTo(bounds("spring_folder_child").center)
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        assertTrue(moved.isEmpty())
+        moveTo(bounds("spring_folder_leaf").center)
+        release()
+        assertEquals(listOf("b" to "leaf"), moved)
+        assertTrue(saved.isEmpty())
+        assertTrue(menus.isEmpty())
+        assertFalse(opened)
+        compose.onNodeWithTag("spring_folder_row").assertDoesNotExist()
     }
 
     private fun bounds(tag: String) =

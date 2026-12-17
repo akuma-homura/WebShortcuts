@@ -103,6 +103,32 @@ class FolderDragInteractionTest {
         assertTrue(savedOrders.isEmpty())
     }
 
+    @Test fun holdingStillOpensTheContextMenuWithoutNavigatingOrMoving() {
+        show()
+        hold("work")
+        compose.onNodeWithTag("library_context_menu").assertDoesNotExist()
+        finish()
+        compose.onNodeWithTag("folder_rename_work").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("folder_cut_work").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("folder_move_work").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("folder_manager_list").assertDoesNotExist()
+        assertTrue(moves.isEmpty())
+        assertTrue(savedOrders.isEmpty())
+    }
+
+    @Test fun springLoadedChildReceivesTheOriginalFolderOnRelease() {
+        show()
+        hold("archive")
+        dragTo(bounds("folder_open_work").center)
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        dragTo(bounds("spring_folder_project").center)
+        assertTrue(moves.isEmpty())
+        finish()
+        assertEquals(listOf("archive" to "project"), moves)
+        assertTrue(savedOrders.isEmpty())
+    }
+
     @Test fun cancellationOrASecondFingerDiscardsAValidPreview() {
         show()
         hold("work")

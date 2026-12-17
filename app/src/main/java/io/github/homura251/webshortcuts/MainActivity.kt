@@ -126,6 +126,12 @@ class MainActivity : ComponentActivity() {
                     onAddTagToBookmark = viewModel::addTagToBookmark,
                     onToggleEditorTag = viewModel::toggleBookmarkEditorTag,
                     onCreateFolderWithBookmark = viewModel::createFolderWithBookmark,
+                    shortcuts = io.github.homura251.webshortcuts.ui.ShortcutActions(
+                        selectEntry = viewModel::selectRow, editEntry = viewModel::editEntry,
+                        stage = viewModel::stageShortcuts, cutFolder = viewModel::cutFolder,
+                        paste = viewModel::pasteHere, cancel = viewModel::cancelClipboard,
+                        remove = viewModel::removeShortcuts, duplicate = viewModel::duplicateBookmark,
+                    ),
                     folderActions = io.github.homura251.webshortcuts.ui.FolderActions(
                         nameChange = viewModel::setNewFolderName,
                         create = viewModel::createFolder, rename = viewModel::renameFolder, delete = viewModel::deleteFolder,

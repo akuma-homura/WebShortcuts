@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
@@ -53,7 +54,7 @@ class TagInteractionTest {
         assertEquals(0, opens.get())
     }
 
-    @Test fun cardMenuEntersSelectionAndClickingATagThenSelectsTheBookmark() {
+    @Test fun accessibleHoldEntersSelectionAndClickingATagThenSelectsTheBookmark() {
         val opens = AtomicInteger()
         val selections = AtomicInteger()
         var selecting by mutableStateOf(false)
@@ -66,8 +67,8 @@ class TagInteractionTest {
                     onSelect = { selecting = true; selections.incrementAndGet() })
             }
         }
-        compose.onNodeWithTag("bookmark_menu_one").performClick()
-        compose.onNodeWithTag("select_bookmark_one").performClick()
+        compose.onNodeWithTag("bookmark_menu_one").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_one").performSemanticsAction(SemanticsActions.OnLongClick)
         assertTrue(selecting)
         compose.onNodeWithTag("card_tag_work").performClick()
         assertEquals(2, selections.get())

@@ -14,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -117,6 +119,9 @@ class AppearanceInteractionTest {
                     onAppearanceChange = { preferences.value = it }, onEdit = { edited = it })
             }
         }
+        compose.runOnIdle { assertEquals(LayoutMode.GRID, preferences.value.layoutMode) }
+        compose.onNodeWithContentDescription("切换到列表视图").performClick()
+        compose.runOnIdle { assertEquals(LayoutMode.LIST, preferences.value.layoutMode) }
         compose.onNodeWithContentDescription("切换到网格视图").performClick()
         compose.runOnIdle { assertEquals(LayoutMode.GRID, preferences.value.layoutMode) }
         compose.onNodeWithTag("bookmark_collection").performScrollToNode(hasTestTag("bookmark_card_grid-first"))
@@ -124,8 +129,8 @@ class AppearanceInteractionTest {
         val second = compose.onNodeWithTag("bookmark_card_grid-second").fetchSemanticsNode().boundsInRoot
         assertEquals(first.top, second.top, 1f)
         assertTrue(first.right < second.left)
-        compose.onNodeWithContentDescription("GitHub 的操作").performClick()
-        compose.onNodeWithText("编辑网站").performClick()
+        compose.onNodeWithTag("bookmark_card_grid-first").performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithText("编辑网站").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(bookmarks.first(), edited) }
     }
 

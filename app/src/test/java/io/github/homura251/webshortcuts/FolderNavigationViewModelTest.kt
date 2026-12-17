@@ -48,6 +48,7 @@ class FolderNavigationViewModelTest {
     private lateinit var app: WebShortcutsApplication
     private val store = ViewModelStore()
     private val repo get() = app.container.repository
+    private fun entry(id: String) = repo.library.value.entries.single { it.bookmarkId == id }.entryId
     // Deliberately reuse the same IDs and names in the two independent catalogs.
     private val tags = listOf(BookmarkTag("work", "Work"), BookmarkTag("docs", "Docs"))
     private val folders = listOf(
@@ -368,7 +369,7 @@ class FolderNavigationViewModelTest {
         repo.moveBookmarks(setOf(items.first().id), work.id)
         val vm = launch(saved)
         assertEquals(docs, vm.state.value.folder)
-        assertEquals(setOf("item-2"), vm.state.value.selectedIds)
+        assertEquals(setOf(entry("item-2")), vm.state.value.selectedIds)
         assertEquals(setOf("item-2"), vm.state.value.tagEditor!!.targetIds)
     }
 
@@ -388,7 +389,7 @@ class FolderNavigationViewModelTest {
         }
         vm.select(items.first())
         vm.selectAll()
-        assertEquals(setOf("item-0", "item-2"), vm.state.value.selectedIds)
+        assertEquals(setOf(entry("item-0"), entry("item-2")), vm.state.value.selectedIds)
         assertLocked()
         vm.cancelSelection()
         vm.setTagFilter(both)
@@ -402,7 +403,8 @@ class FolderNavigationViewModelTest {
         assertLocked()
         vm.dismissTagEditor()
         assertFalse(vm.beginBookmarkDrag(items.map { it.id }))
-        assertTrue(vm.beginBookmarkDrag(listOf("item-0", "item-2")))
+        assertFalse(vm.beginBookmarkDrag(listOf("item-0", "item-2")))
+        assertTrue(vm.beginBookmarkDrag(listOf(entry("item-0"), entry("item-2"))))
         assertLocked()
         vm.cancelReorder()
         val lease = app.container.transferGate.begin()!!
@@ -427,12 +429,12 @@ class FolderNavigationViewModelTest {
         assertFalse(vm.state.value.selectionMode)
         vm.select(items[1])
         vm.selectAll()
-        assertEquals(setOf("item-1", "item-5"), vm.state.value.selectedIds)
+        assertEquals(setOf(entry("item-1"), entry("item-5")), vm.state.value.selectedIds)
         vm.cancelSelection()
         vm.setTagFilter(both)
         vm.select(items[5])
         vm.selectAll()
-        assertEquals(setOf("item-5"), vm.state.value.selectedIds)
+        assertEquals(setOf(entry("item-5")), vm.state.value.selectedIds)
         vm.cancelSelection()
         vm.setPage(HomePage.BOOKMARKS)
         vm.setTagFilter(TagFilter(untagged = true))
@@ -472,7 +474,7 @@ class FolderNavigationViewModelTest {
         vm.moveSelectedBookmarks("gone")
         withTimeout(5000) { vm.state.first { !it.folderSaving && it.folderError != null } }
         assertTrue(vm.state.value.selectionMode)
-        assertEquals(setOf("item-0"), vm.state.value.selectedIds)
+        assertEquals(setOf(entry("item-0")), vm.state.value.selectedIds)
         assertEquals(items, repo.library.value.bookmarks)
         vm.moveSelectedBookmarks(work.id)
         withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
@@ -503,7 +505,7 @@ class FolderNavigationViewModelTest {
             vm.selectAll()
             vm.navigateBack()
             assertTrue(vm.state.value.folderSaving)
-            assertEquals(setOf("item-0"), vm.state.value.selectedIds)
+            assertEquals(setOf(entry("item-0")), vm.state.value.selectedIds)
             assertEquals(docs, vm.state.value.activeFolder)
             val lease = app.container.transferGate.begin()!!
             app.container.transferGate.end(lease)
@@ -615,8 +617,8 @@ class FolderNavigationViewModelTest {
         vm.openFolder(docs)
         vm.setSorting(LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL))
         vm.beginReorder(OrderTarget.BOOKMARKS)
-        assertEquals(listOf("item-0", "item-2"), vm.state.value.reorder!!.orderedIds)
-        vm.moveReorder("item-2", 0)
+        assertEquals(listOf(entry("item-0"), entry("item-2")), vm.state.value.reorder!!.orderedIds)
+        vm.moveReorder(entry("item-2"), 0)
         store.clear()
         repo.moveBookmarks(setOf("item-2"), work.id)
         vm = launch(saved)

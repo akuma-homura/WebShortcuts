@@ -7,9 +7,11 @@ import io.github.homura251.webshortcuts.icons.CropRect
 
 /** Pure serialization, kept separate from Android I/O for deterministic migration tests. */
 object BookmarkCodec {
-    const val SCHEMA_VERSION = 6
+    const val SCHEMA_VERSION = 7
     const val MAX_BOOKMARKS = 2000
     const val MAX_JSON_BYTES = 4 * 1024 * 1024
+    // Leave room for deterministic entries even when the old v6 file was at its 4 MiB limit.
+    const val MAX_LIBRARY_BYTES = 6 * 1024 * 1024
     private val iconPath = Regex("icons/(auto|custom)/[a-zA-Z0-9._-]+\\.(webp|png)")
     private val originalPath = Regex("icons/original/[a-zA-Z0-9_-]{1,100}\\.png")
     private val localFile = Regex("[A-Za-z0-9_-]{1,100}\\.(html|mhtml)")
@@ -48,7 +50,6 @@ object BookmarkCodec {
                 put("createdAt", item.createdAt)
                 put("updatedAt", item.updatedAt)
                 put("tagIds", JSONArray(item.tagIds.sorted()))
-                item.folderId?.let { put("folderId", it) }
             })
         }
         val tags = JSONArray()
@@ -57,8 +58,18 @@ object BookmarkCodec {
         library.folders.forEach {
             folders.put(JSONObject().put("id", it.id).put("name", it.name).put("parentId", it.parentId ?: JSONObject.NULL))
         }
+        val entries = JSONArray()
+        library.entries.forEach { entry ->
+            entries.put(JSONObject().apply {
+                put("entryId", entry.entryId)
+                put("bookmarkId", entry.bookmarkId)
+                put("folderId", entry.folderId ?: JSONObject.NULL)
+                put("sortOrder", entry.sortOrder)
+                put("createdAt", entry.createdAt)
+            })
+        }
         return JSONObject().put("schemaVersion", SCHEMA_VERSION).put("bookmarks", records)
-            .put("tags", tags).put("folders", folders).toString()
+            .put("tags", tags).put("folders", folders).put("entries", entries).toString()
     }
 
     fun decode(json: String): List<BookmarkItem> = decodeLibrary(json).bookmarks
@@ -69,10 +80,12 @@ object BookmarkCodec {
         var version = 1
         var tags = emptyList<BookmarkTag>()
         var folders = emptyList<BookmarkFolder>()
+        var entries: List<BookmarkEntry>? = null
         val records = if (trimmed.startsWith('[')) JSONArray(trimmed) else {
             val root = JSONObject(trimmed)
             version = root.optInt("schemaVersion", 1)
             require(version in 1..SCHEMA_VERSION) { "收藏来自较新版本，请先更新应用" }
+            require(version >= 7 || !root.has("entries")) { "目录快捷方式和收藏版本不一致" }
             if (version >= 4) {
                 val catalog = root.getJSONArray("tags")
                 require(catalog.length() <= LibraryTags.MAX_TAGS) { "标签数量超过支持的上限" }
@@ -88,12 +101,34 @@ object BookmarkCodec {
                     BookmarkFolder(it.folderString("id"), it.folderString("name"), it.folderReference("parentId"))
                 } }
             }
+            if (version >= 7) {
+                val catalog = root.getJSONArray("entries")
+                require(catalog.length() <= LibraryEntries.MAX_ENTRIES) { "快捷方式数量超过支持的上限" }
+                entries = (0 until catalog.length()).map { i ->
+                    val entry = catalog.getJSONObject(i)
+                    require(entry.has("folderId")) { "快捷方式缺少目录" }
+                    val order = entry.entryNumber("sortOrder")
+                    require(order in 0L until LibraryEntries.MAX_ENTRIES.toLong()) { "快捷方式手动排序无效" }
+                    BookmarkEntry(
+                        entryId = entry.folderString("entryId"),
+                        bookmarkId = entry.folderString("bookmarkId"),
+                        folderId = entry.folderReference("folderId"),
+                        sortOrder = order.toInt(),
+                        createdAt = entry.entryNumber("createdAt"),
+                    )
+                }
+            }
             root.getJSONArray("bookmarks")
         }
         require(records.length() <= MAX_BOOKMARKS) { "收藏数量超过支持的上限" }
         val seen = mutableSetOf<String>()
         val items = (0 until records.length()).map { index ->
             val record = records.getJSONObject(index)
+            if (version >= 7) {
+                // A missing ID must never silently create a new bookmark, or revive a removed entry.
+                validateId(record.folderString("id"))
+                require(!record.has("folderId")) { "收藏和快捷方式的目录数据存在冲突" }
+            }
             val sourceType = if (version < 5) BookmarkSourceType.WEB else {
                 val source = record.nullableString("sourceType") ?: BookmarkSourceType.WEB.name
                 BookmarkSourceType.entries.firstOrNull { it.name == source }
@@ -138,14 +173,16 @@ object BookmarkCodec {
                     require(values.toSet().size == values.size) { "收藏标签重复" }
                     values.toSet()
                 },
-                folderId = if (version >= 6) record.folderReference("folderId") else null,
+                folderId = if (version == 6) record.folderReference("folderId") else null,
             ).also(::validate)
         }
-        return LibrarySnapshot(items, tags, folders).also(::validate)
+        val snapshot = LibrarySnapshot(items, tags, folders, entries ?: LibraryEntries.migrate(items))
+        return LibraryEntries.project(snapshot).also(::validate)
     }
 
     fun validate(library: LibrarySnapshot) {
         LibraryFolders.validate(library)
+        LibraryEntries.validate(library)
         require(library.tags.size <= LibraryTags.MAX_TAGS) { "标签数量超过支持的上限" }
         require(library.tags.map { it.id }.toSet().size == library.tags.size) { "标签 ID 重复" }
         require(library.tags.map { LibraryTags.key(it.name) }.toSet().size == library.tags.size) { "标签名称重复" }
@@ -199,6 +236,12 @@ object BookmarkCodec {
 
     private fun JSONObject.folderReference(name: String): String? =
         if (!has(name) || isNull(name)) null else folderString(name)
+
+    private fun JSONObject.entryNumber(name: String): Long = when (val value = opt(name)) {
+        is Long -> value
+        is Int -> value.toLong()
+        else -> throw IllegalArgumentException("快捷方式数据格式无效")
+    }
 
     private object URIHostFallback {
         fun host(url: String): String = runCatching { java.net.URI(url).host }.getOrNull() ?: "网站"

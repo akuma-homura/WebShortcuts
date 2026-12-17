@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.ui.TransferContent
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryEntries
 import io.github.homura251.webshortcuts.ui.theme.WebShortcutsTheme
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -199,6 +200,22 @@ class TransferUiTest {
             state = state.copy(preview = state.preview!!.copy(folderCount = 2001, mergedFolderCount = 2000))
         }
         compose.onNodeWithText(groupingLimit).assertDoesNotExist()
+        compose.onNodeWithTag("confirm_import").performScrollTo().assertIsEnabled()
+    }
+
+    @Test fun entryOnlyMergeReportsPlacementsSeparatelyAndBlocksAnOversizedPlan() {
+        val preview = ImportPreview(TransferFormat.BACKUP_ZIP, 1, 0, 1, 0, 1, false,
+            entryCount = 3, newEntryCount = 2, mergedEntryCount = LibraryEntries.MAX_ENTRIES + 1)
+        var state by mutableStateOf(TransferUiState(visible = true, phase = TransferPhase.PREVIEW, preview = preview))
+        compose.setContent { WebShortcutsTheme(dynamicColor = false) {
+            TransferContent(state, onModeChange = { state = state.copy(mode = it) })
+        } }
+        compose.onNodeWithTag("import_entry_counts").assertTextContains("将新增 2 个目录快捷方式。")
+        compose.onNodeWithText("导入后快捷方式超过", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("confirm_import").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("import_replace").performScrollTo().performClick()
+        compose.onNodeWithTag("import_entry_counts").assertTextContains("将恢复 3 个目录快捷方式。")
+        compose.onNodeWithText("导入后快捷方式超过", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("confirm_import").performScrollTo().assertIsEnabled()
     }
 

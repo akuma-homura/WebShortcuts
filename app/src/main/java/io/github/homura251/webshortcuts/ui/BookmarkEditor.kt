@@ -282,7 +282,9 @@ internal fun BookmarkEditor(
                         }
 
                         AppBookmarkOrganization(
-                            location = state.folderLabel(folderPaths),
+                            location = if (state.multipleLocations) stringResource(R.string.multiple_locations)
+                                else state.folderLabel(folderPaths),
+                            canChooseFolder = !state.multipleLocations,
                             tags = tags,
                             selectedTagIds = state.tagIds,
                             newTagNames = state.newTagNames,

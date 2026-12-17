@@ -61,9 +61,11 @@ class HomeDragSortUiTest {
         assertEquals(0, fixture.commits)
     }
 
-    @Test fun longPressingTheMoreButtonDoesNotStartDraggingItsCard() {
+    @Test fun accessibleContextMenuDoesNotStartDraggingOrOpenTheSite() {
         val fixture = show()
-        compose.onNodeWithTag("bookmark_menu_site-0").performTouchInput { longClick() }
+        compose.onNodeWithTag("bookmark_menu_site-0").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_site-0").performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("select_bookmark_site-0").performScrollTo().assertIsDisplayed()
         assertTrue(fixture.startedOrders.isEmpty())
         assertEquals(0, fixture.commits)
         assertNull(fixture.home.reorder)
@@ -115,12 +117,14 @@ class HomeDragSortUiTest {
         assertTrue(fixture.opened.isEmpty())
     }
 
-    @Test fun holdingWithoutMovingSelectsWithoutChangingTheOrderOrOpeningTheWebsite() {
+    @Test fun releasingAHoldOpensTheMenuAndOnlySelectsOnRequest() {
         val fixture = show(sorting = LibrarySortPreferences())
         hold("site-2")
         release()
         assertEquals(listOf("site-0", "site-1", "site-2"), fixture.ids)
         assertEquals(BookmarkSortField.CREATED_AT, fixture.home.sorting.bookmarks)
+        assertTrue(fixture.selected.isEmpty())
+        compose.onNodeWithTag("select_bookmark_site-2").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf("site-2"), fixture.selected)
         assertEquals(0, fixture.commits)
         assertNull(fixture.home.reorder)
