@@ -380,7 +380,7 @@ def validate_main():
 def publish_main():
     repo, run, artifact = main_build()
     sha, number = run['head_sha'], run['run_number']
-    tag = f'main-{number}-{sha[:7]}'
+    tag = f'main-ci-{number}-{sha[:7]}'
     apk = Path('downloaded-apks/app-release.apk')
     digest = hashlib.sha256(apk.read_bytes()).hexdigest()
     if artifact['digest'] != f'sha256:{digest}':

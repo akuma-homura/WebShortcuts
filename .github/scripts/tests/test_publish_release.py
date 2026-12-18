@@ -72,7 +72,7 @@ class PublicationGuardsTest(unittest.TestCase):
                 cert.return_value = publisher.RELEASE_CERT_SHA256
                 publisher.publish_main()
                 self.assertEqual(self.sha, metadata.call_args.args[2])
-                self.assertEqual('main-179-aaaaaaa', publish.call_args.args[1])
+                self.assertEqual('main-ci-179-aaaaaaa', publish.call_args.args[1])
                 self.assertTrue(publish.call_args.kwargs['prerelease'])
                 self.assertEqual(self.sha, publish.call_args.kwargs['target_sha'])
                 self.assertEqual(b'apk', next(Path('release-assets').glob('*.apk')).read_bytes())
@@ -81,7 +81,7 @@ class PublicationGuardsTest(unittest.TestCase):
                 os.chdir(saved)
 
     def test_main_release_cannot_replace_an_existing_tag_or_stable_release(self):
-        tag = 'main-179-aaaaaaa'
+        tag = 'main-ci-179-aaaaaaa'
         conflict = {'ref': 'refs/tags/' + tag, 'object': {'sha': 'b' * 40}}
         with patch.object(publisher, 'api', return_value=[conflict]) as api, \
                 patch.object(publisher.subprocess, 'run') as view, patch.object(publisher, 'command') as write:
