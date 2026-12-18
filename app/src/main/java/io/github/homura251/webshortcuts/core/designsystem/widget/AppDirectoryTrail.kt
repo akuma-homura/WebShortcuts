@@ -58,7 +58,8 @@ internal fun AppDirectoryTrail(
         val parent = ancestors.lastOrNull()?.takeUnless { compact && ancestors.size > 1 }
         val collapsed = ancestors.size > (if (parent == null) 0 else 1)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            ExpressiveTonalIconButton(onRoot, enabled = enabled, modifier = Modifier.testTag("breadcrumb_root")) {
+            ExpressiveTonalIconButton(onRoot, enabled = enabled,
+                modifier = Modifier.size(AppSpacing.minimumTouchTarget).testTag("breadcrumb_root")) {
                 Icon(AppSymbols.FolderOpen, stringResource(R.string.directory_root_action))
             }
             if (collapsed) {
@@ -81,7 +82,8 @@ internal fun AppDirectoryTrail(
                 style = MaterialTheme.typography.labelLargeEmphasized, color = MaterialTheme.colorScheme.primary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            ExpressiveTonalIconButton(onMenu, enabled = enabled, modifier = Modifier.testTag("directory_menu")) {
+            ExpressiveTonalIconButton(onMenu, enabled = enabled,
+                modifier = Modifier.size(AppSpacing.minimumTouchTarget).testTag("directory_menu")) {
                 Icon(AppSymbols.MoreVert, stringResource(R.string.directory_menu))
             }
         }

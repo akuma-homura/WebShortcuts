@@ -200,7 +200,7 @@ internal fun AppFolderPicker(
                             allowCreate -> R.string.folder_clear
                             else -> R.string.folder_ungrouped
                         }),
-                        supporting = reason?.let { stringResource(it) } ?: count?.let { stringResource(R.string.tag_bookmark_count, it) },
+                        supporting = reason?.let { stringResource(it) } ?: count?.let { stringResource(R.string.folder_shortcut_count, it) },
                         selected = selected == null && !mixedSelection, enabled = !busy && reason == null,
                         onClick = { onSelect(null) }, modifier = Modifier.testTag("folder_clear"),
                     )
@@ -229,7 +229,7 @@ internal fun AppFolderPicker(
                 val reason = unavailableReason(folder.id)
                 ConnectedChoiceItem(
                     index = index, count = matching.size, title = paths[folder.id].orEmpty(),
-                    supporting = reason?.let { stringResource(it) } ?: counts[folder.id]?.let { stringResource(R.string.tag_bookmark_count, it) },
+                    supporting = reason?.let { stringResource(it) } ?: counts[folder.id]?.let { stringResource(R.string.folder_shortcut_count, it) },
                     icon = AppSymbols.Folder, selected = folder.id == selectedId, enabled = !busy && reason == null,
                     onClick = { onSelect(FolderDestination.Existing(folder.id)) },
                     modifier = Modifier.testTag("folder_select_${folder.id}"),

@@ -49,7 +49,7 @@ internal fun rememberDirectoryActions(
     onAdd: () -> Unit,
     onSort: () -> Unit,
     onCut: (String) -> Unit,
-    onPaste: (() -> Unit)?,
+    onPaste: ((FolderRoute?) -> Unit)?,
 ): DirectoryActions {
     var operation by rememberSaveable { mutableStateOf<FolderOperation?>(null) }
     var targetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -81,6 +81,8 @@ internal fun rememberDirectoryActions(
     if (active == FolderOperation.ROW || active == FolderOperation.DIRECTORY) {
         val current = active == FolderOperation.DIRECTORY
         val unfiled = current && state.inFolder && state.activeFolder?.id == null
+        val destination = if (current) state.activeFolder else FolderRoute(requireNotNull(folder).id)
+        val canPaste = state.clipboard?.allowedIn(state, destination) == true
         AppDirectoryMenu(
             folder = folder,
             current = current,
@@ -89,7 +91,8 @@ internal fun rememberDirectoryActions(
             onOpen = { id -> close(); onOpenFolder(FolderRoute(id)) },
             onCreate = { close(); onCreate(folder?.id) },
             onAdd = { close(); onAdd() },
-            onPaste = onPaste?.let { paste -> { close(); paste() } },
+            onPaste = onPaste?.takeIf { canPaste }?.let { paste -> { close(); paste(destination) } },
+            pasteToUnfiled = destination == null && state.clipboard !is LibraryClipboard.Folder,
             onSort = { close(); onSort() },
             onCut = { id -> close(); onCut(id) },
             onOperation = { operation = it },

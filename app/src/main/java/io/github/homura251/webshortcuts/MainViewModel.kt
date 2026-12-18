@@ -788,13 +788,13 @@ class MainViewModel(application: Application, private val savedState: SavedState
         if (!mutableState.value.folderSaving) mutableState.update { it.copy(clipboard = null, folderError = null) }
     }
 
-    fun pasteHere() {
+    fun pasteHere(destination: FolderRoute? = mutableState.value.activeFolder) {
         val home = mutableState.value
         val clip = home.clipboard ?: return
-        if (!clip.allowedIn(home)) return notify("请选择其他目标文件夹")
+        if (!clip.allowedIn(home, destination)) return notify("请选择其他目标文件夹")
         mutateFolder { epoch ->
             check(clip.epoch == epoch && mutableState.value.clipboard === clip) { "收藏库已变化，请重新选择" }
-            val undo = clip.paste(repository, home.activeFolder?.id)
+            val undo = clip.paste(repository, destination?.id)
             mutableState.update { it.copy(clipboard = null) }
             undo?.let { offerOrganizationUndo(it, if (clip.cut) "已移动 ${it.count} 项" else "已粘贴 ${it.count} 个快捷方式", epoch) }
         }

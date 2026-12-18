@@ -3,6 +3,8 @@ package io.github.homura251.webshortcuts.ui
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -68,8 +70,15 @@ class ShortcutClipboardInteractionTest {
             collection.performScrollToKey(second)
             compose.onNodeWithTag("bookmark_card_$second").performSemanticsAction(SemanticsActions.OnLongClick)
             compose.onNodeWithTag("cut_shortcut_$second").performScrollTo().performClick()
+            // Wait for the dialog window to give input back to the activity before tapping the child.
+            compose.waitUntil(10_000) {
+                vm.state.value.clipboard?.cut == true && compose.activity.hasWindowFocus()
+            }
+            compose.onNodeWithTag("library_context_menu").assertDoesNotExist()
+            paste.assertIsDisplayed().assertIsNotEnabled()
             collection.performScrollToIndex(0)
-            compose.onNodeWithTag("folder_open_${child.id}").performScrollTo().performClick()
+            compose.onNodeWithTag("folder_open_${child.id}").performScrollTo()
+                .assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
             compose.waitUntil(10_000) { vm.state.value.activeFolder?.id == child.id }
             paste.assertIsDisplayed().assertIsEnabled()
             assertEquals(listOf(parent.id, parent.id), locations().map { it.folderId })

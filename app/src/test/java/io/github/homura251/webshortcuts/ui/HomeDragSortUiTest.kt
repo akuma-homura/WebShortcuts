@@ -88,7 +88,7 @@ class HomeDragSortUiTest {
     }
 
     @Test fun listLongPressStartsFromTheDisplayedOrderAndSavesOnReleaseWithoutADialog() {
-        val fixture = show(sorting = LibrarySortPreferences())
+        val fixture = show(sorting = LibrarySortPreferences(bookmarks = BookmarkSortField.CREATED_AT))
         val target = revealCard("site-1")
         hold("site-2")
         assertEquals(listOf("site-2", "site-1", "site-0"), fixture.startedOrders.single())
@@ -122,7 +122,7 @@ class HomeDragSortUiTest {
         hold("site-2")
         release()
         assertEquals(listOf("site-0", "site-1", "site-2"), fixture.ids)
-        assertEquals(BookmarkSortField.CREATED_AT, fixture.home.sorting.bookmarks)
+        assertEquals(BookmarkSortField.TITLE, fixture.home.sorting.bookmarks)
         assertTrue(fixture.selected.isEmpty())
         compose.onNodeWithTag("select_bookmark_site-2").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf("site-2"), fixture.selected)

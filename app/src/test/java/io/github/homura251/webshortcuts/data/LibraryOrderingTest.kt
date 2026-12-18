@@ -17,14 +17,18 @@ class LibraryOrderingTest {
     private val library = LibrarySnapshot(listOf(a, b, c))
     private fun sorted(value: LibrarySortPreferences) = LibraryOrdering.bookmarks(library, "", TagFilter(), value, Locale.US).map { it.id }
 
-    @Test fun defaultIsNewestFirstAndTiesKeepManualOrderInBothDirections() {
-        assertEquals(listOf("b", "c", "a"), sorted(LibrarySortPreferences()))
-        assertEquals(listOf("a", "b", "c"), sorted(LibrarySortPreferences(bookmarkDirection = SortDirection.ASCENDING)))
+    @Test fun drawerStartsAlphabeticallyAndTimeSortKeepsManualOrderForTies() {
+        assertEquals(BookmarkSortField.TITLE, LibrarySortPreferences().bookmarks)
+        assertEquals(listOf("a", "b", "c"), sorted(LibrarySortPreferences()))
+        val byTime = LibrarySortPreferences(bookmarks = BookmarkSortField.CREATED_AT)
+        assertEquals(listOf("b", "c", "a"), sorted(byTime))
+        assertEquals(listOf("a", "b", "c"), sorted(byTime.copy(bookmarkDirection = SortDirection.ASCENDING)))
         assertEquals(listOf(a, b, c), library.bookmarks)
     }
 
     @Test fun namesIgnoreCaseAndUpdatedTimeHasItsOwnOrder() {
-        assertEquals(listOf("c", "a", "b"), sorted(LibrarySortPreferences(bookmarks = BookmarkSortField.TITLE)))
+        assertEquals(listOf("c", "a", "b"), sorted(LibrarySortPreferences(bookmarks = BookmarkSortField.TITLE,
+            bookmarkDirection = SortDirection.DESCENDING)))
         assertEquals(listOf("a", "b", "c"), sorted(LibrarySortPreferences(bookmarks = BookmarkSortField.TITLE,
             bookmarkDirection = SortDirection.ASCENDING)))
         assertEquals(listOf("a", "c", "b"), sorted(LibrarySortPreferences(bookmarks = BookmarkSortField.UPDATED_AT)))
@@ -102,7 +106,7 @@ class LibraryOrderingTest {
         assertEquals(manual, directory(BookmarkSortField.MANUAL, "x"))
         assertEquals(listOf("ax1", "cx", "ax2"), directory(BookmarkSortField.CREATED_AT, "x"))
         assertEquals(listOf("ax2", "ax1", "cx"), directory(BookmarkSortField.UPDATED_AT, "x"))
-        assertEquals(manual, directory(BookmarkSortField.TITLE, "x"))
+        assertEquals(listOf("ax2", "ax1", "cx"), directory(BookmarkSortField.TITLE, "x"))
         assertEquals(manual, directory(BookmarkSortField.MANUAL, "x"))
         assertEquals(listOf("ay"), directory(BookmarkSortField.MANUAL, "y"))
         assertEquals(mapOf("x" to 3, "y" to 1), LibraryOrdering.entryCounts(data.entries))

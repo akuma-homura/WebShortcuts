@@ -102,7 +102,8 @@ internal fun AppLibraryTopBar(
             ExpressiveTonalIconButton(
                 onClick = if (selecting) onCancelSelection else requireNotNull(onBack),
                 enabled = enabled,
-                modifier = Modifier.testTag(if (selecting) "cancel_selection" else "folder_back"),
+                modifier = Modifier.size(AppSpacing.minimumTouchTarget)
+                    .testTag(if (selecting) "cancel_selection" else "folder_back"),
             ) {
                 Icon(
                     if (selecting) AppSymbols.Close else AppSymbols.ArrowBack,

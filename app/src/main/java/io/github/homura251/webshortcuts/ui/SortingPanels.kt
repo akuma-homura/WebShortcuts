@@ -106,7 +106,7 @@ internal fun sortLabel(value: LibrarySortPreferences, target: OrderTarget): Stri
         BookmarkSortField.MANUAL -> R.string.sort_manual
     } else if (target == OrderTarget.FOLDERS) when (value.folders) {
         FolderSortField.NAME -> if (value.folderDirection == SortDirection.ASCENDING) R.string.sort_name_ascending else R.string.sort_name_descending
-        FolderSortField.COUNT -> if (value.folderDirection == SortDirection.DESCENDING) R.string.sort_count_descending else R.string.sort_count_ascending
+        FolderSortField.COUNT -> if (value.folderDirection == SortDirection.DESCENDING) R.string.folder_sort_count_descending else R.string.folder_sort_count_ascending
         FolderSortField.MANUAL -> R.string.sort_manual
     } else when (value.tags) {
         TagSortField.NAME -> if (value.tagDirection == SortDirection.ASCENDING) R.string.sort_name_ascending else R.string.sort_name_descending
@@ -211,7 +211,7 @@ internal fun ColumnScope.SortingContent(
             SortChoice(
                 label = stringResource(when (field) {
                     FolderSortField.NAME -> R.string.sort_name
-                    FolderSortField.COUNT -> R.string.sort_count
+                    FolderSortField.COUNT -> R.string.folder_sort_count
                     FolderSortField.MANUAL -> R.string.sort_manual
                 }),
                 icon = when (field) {
@@ -542,7 +542,8 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
             else if (draft.target == OrderTarget.FOLDERS) folderPaths[id].orEmpty()
             else tags[id]?.name.orEmpty()
             val subtitle = if (sortingBookmarks) bookmark?.url.orEmpty()
-            else stringResource(R.string.tag_bookmark_count, counts[id] ?: 0)
+            else stringResource(if (draft.target == OrderTarget.FOLDERS) R.string.folder_shortcut_count
+                else R.string.tag_bookmark_count, counts[id] ?: 0)
             val up = stringResource(R.string.organize_up)
             val down = stringResource(R.string.organize_down)
             val position = stringResource(R.string.organize_position, index + 1, draft.orderedIds.size)

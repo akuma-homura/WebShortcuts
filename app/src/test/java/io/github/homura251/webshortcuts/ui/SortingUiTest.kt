@@ -52,7 +52,7 @@ class SortingUiTest {
             }
         }
         compose.onNodeWithTag("open_bookmark_sort").performClick()
-        compose.onNodeWithTag("sort_bookmarks_CREATED_AT").assertIsSelected()
+        compose.onNodeWithTag("sort_bookmarks_TITLE").assertIsSelected()
         compose.onNodeWithTag("sort_bookmarks_MANUAL").performClick()
         compose.onNodeWithTag("organize_order").performClick()
         compose.onNodeWithTag("reorder_screen").assertIsDisplayed()
@@ -72,7 +72,9 @@ class SortingUiTest {
         compose.setContent { WebShortcutsTheme(dynamicColor = false) {
             Column { SortingContent(preferences, OrderTarget.BOOKMARKS, { preferences = it }, {}) }
         } }
-        compose.onNodeWithTag("sort_bookmarks_CREATED_AT").assertIsSelected()
+        compose.onNodeWithTag("sort_bookmarks_TITLE").assertIsSelected()
+        compose.onNodeWithTag("sort_bookmarks_CREATED_AT").performClick()
+        assertEquals(SortDirection.DESCENDING, preferences.bookmarkDirection)
         compose.onNodeWithTag("organize_order").assertDoesNotExist()
         compose.onNodeWithTag("sort_bookmarks_TITLE").performClick()
         assertEquals(SortDirection.ASCENDING, preferences.bookmarkDirection)
@@ -258,7 +260,8 @@ class SortingUiTest {
 
     @Test fun listAndGridUseTheSameAutomaticOrderAndSortingIsLockedDuringSelection() {
         var layout by mutableStateOf(LayoutMode.LIST)
-        var home by mutableStateOf(HomeUiState(loading = false, bookmarks = items.take(3)))
+        var home by mutableStateOf(HomeUiState(loading = false, bookmarks = items.take(3),
+            sorting = LibrarySortPreferences(bookmarks = BookmarkSortField.CREATED_AT)))
         compose.setContent {
             WebShortcutsTheme(dynamicColor = false) {
                 BookmarkCollection(home, resolver, layout,
