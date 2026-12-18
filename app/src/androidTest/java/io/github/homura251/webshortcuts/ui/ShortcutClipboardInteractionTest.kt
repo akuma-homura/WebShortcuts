@@ -4,13 +4,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -76,9 +75,9 @@ class ShortcutClipboardInteractionTest {
             }
             compose.onNodeWithTag("library_context_menu").assertDoesNotExist()
             paste.assertIsDisplayed().assertIsNotEnabled()
-            collection.performScrollToNode(hasTestTag("folder_open_${child.id}"))
+            collection.performScrollToKey(childFolderKey(child.id))
             compose.onNodeWithTag("folder_open_${child.id}").performScrollTo()
-                .assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+                .assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
             compose.waitUntil(10_000) { vm.state.value.activeFolder?.id == child.id }
             paste.assertIsDisplayed().assertIsEnabled()
             assertEquals(listOf(parent.id, parent.id), locations().map { it.folderId })

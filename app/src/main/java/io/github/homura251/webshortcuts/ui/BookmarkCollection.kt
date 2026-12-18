@@ -75,6 +75,8 @@ import io.github.homura251.webshortcuts.ui.theme.LayoutMode
 private fun collectionSectionKey(name: String): Uri = Uri.Builder()
     .scheme("webshortcuts-ui").authority("collection").appendPath(name).build()
 
+internal fun childFolderKey(id: String): Uri = collectionSectionKey("child-folder:$id")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BookmarkCollection(
@@ -216,7 +218,7 @@ internal fun BookmarkCollection(
             if (folderDrag.options != null) stickyHeader(key = childKey) { childHeader() }
             else item(key = childKey, span = { GridItemSpan(maxLineSpan) }) { childHeader() }
             children.forEachIndexed { index, child ->
-                item(key = collectionSectionKey("child-folder:${child.id}"), span = { GridItemSpan(maxLineSpan) }) {
+                item(key = childFolderKey(child.id), span = { GridItemSpan(maxLineSpan) }) {
                     val key = "bookmark-folder-row:${child.id}"
                     AppFolderEntry(
                         title = child.name, count = folderCounts[child.id] ?: 0,
