@@ -15,7 +15,7 @@ enum class IconSourceMode { AUTO, CUSTOM, GENERATED }
 /** A local document has a private copy; its browser-independent URL is deliberately empty. */
 enum class BookmarkSourceType { WEB, HTML, MHTML }
 
-/** The ID is stable for the bookmark's lifetime and is also its launcher shortcut ID. */
+/** The stable bookmark ID is shared by every launcher entry and the document task. */
 data class BookmarkItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,

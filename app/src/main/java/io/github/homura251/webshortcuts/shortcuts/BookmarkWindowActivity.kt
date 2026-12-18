@@ -1,12 +1,13 @@
 package io.github.homura251.webshortcuts.shortcuts
 
+import android.app.Activity
 import android.app.ActivityManager
+import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -15,7 +16,9 @@ import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.browser.customtabs.CustomTabsCallback
 import androidx.browser.customtabs.ExperimentalMinimizationCallback
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import io.github.homura251.webshortcuts.WebShortcutsApplication
@@ -26,24 +29,26 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlin.coroutines.coroutineContext
 
 /** Keeps the browser's Custom Tab above a bookmark-specific document root, never above MainActivity. */
 class BookmarkWindowActivity : ComponentActivity() {
     private val tabSession by viewModels<BookmarkTabSession>()
     private var routingJob: Job? = null
+    private var returnCheck: Job? = null
     private var browserOpened = false
-    private var leftForBrowser = false
-    private var routingGeneration = 0
+    private var movingToBack = false
     private var hasHostedTab = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         browserOpened = savedInstanceState?.getBoolean(STATE_BROWSER_OPENED) == true
         hasHostedTab = browserOpened || savedInstanceState?.getBoolean(STATE_HAS_HOSTED_TAB) == true
-        leftForBrowser = browserOpened
+        if (browserOpened) {
+            // An older build may have excluded the same document while it was minimized.
+            includeInRecents()
+            if (tabSession.parked) tabSession.park(hostTask())
+        }
         route(intent, launchBrowser = !browserOpened)
     }
 
@@ -57,44 +62,64 @@ class BookmarkWindowActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Removing a PiP parent task also removes its floating child. Keep the empty anchor
-        // reusable but hide its card and move it behind the underlying app instead.
-        val generation = routingGeneration
-        if (browserOpened && leftForBrowser) lifecycleScope.launch {
-            yield()
-            if (generation == routingGeneration && browserOpened && isEmptyHost()) hideHost()
+        checkForegroundHost()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // A screen unlock or task transition can delay focus well past onResume.
+        if (hasFocus && lifecycle.currentState == Lifecycle.State.RESUMED) checkForegroundHost()
+    }
+
+    private fun checkForegroundHost() {
+        if (!browserOpened || movingToBack || returnCheck?.isActive == true) return
+        returnCheck = lifecycleScope.launch {
+            val task = hostTask() ?: return@launch
+            val empty = awaitEmptyHost {
+                val info = runCatching { task.taskInfo }.getOrNull()
+                hasWindowFocus() && info?.numActivities == 1 && info.topActivity == componentName
+            }
+            if (!empty) return@launch
+            // PiP/Back exposes the root once. Only a subsequent foreground visit to the
+            // stopped, still-empty document should navigate. A live tab stays above us.
+            task.trace(if (tabSession.parked) "reopen" else "background")
+            if (tabSession.parked) route(intent) else parkHost()
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun hostTask(): ActivityManager.AppTask? = getSystemService(ActivityManager::class.java).appTasks
-        .firstOrNull { task -> runCatching { task.taskInfo?.persistentId == taskId }.getOrDefault(false) }
+    private fun hostTask(): ActivityManager.AppTask? = runCatching {
+        getSystemService(ActivityManager::class.java).appTasks.firstOrNull { task ->
+            runCatching { task.taskInfo?.persistentId == taskId }.getOrDefault(false)
+        }
+    }.getOrNull()
 
-    private fun setHostExcluded(excluded: Boolean) {
-        hostTask()?.setExcludeFromRecents(excluded)
+    private fun includeInRecents() {
+        runCatching { hostTask()?.setExcludeFromRecents(false) }
     }
 
-    private fun hideHost() {
-        setHostExcluded(true)
-        moveTaskToBack(true)
+    private fun parkHost() {
+        // Removing the parent would also close its PiP child. Leave the card in Recents.
+        movingToBack = moveTaskToBack(true)
     }
 
-    private fun closeHost() {
-        if (hasHostedTab) hideHost() else finishAndRemoveTask()
-    }
-
-    private fun isEmptyHost(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
-        return runCatching { hostTask()?.taskInfo?.numActivities == 1 }.getOrDefault(false)
+    private fun leaveHost() {
+        if (hasHostedTab) {
+            browserOpened = true
+            parkHost()
+        } else finishAndRemoveTask()
     }
 
     override fun onPause() {
-        if (browserOpened) leftForBrowser = true
+        returnCheck?.cancel()
         super.onPause()
     }
 
     override fun onStop() {
-        if (browserOpened) leftForBrowser = true
+        if (movingToBack) {
+            movingToBack = false
+            tabSession.park(hostTask())
+        }
         super.onStop()
     }
 
@@ -105,12 +130,12 @@ class BookmarkWindowActivity : ComponentActivity() {
     }
 
     private fun route(incoming: Intent, launchBrowser: Boolean = true) {
-        routingGeneration++
+        returnCheck?.cancel()
         routingJob?.cancel()
         if (launchBrowser) {
+            movingToBack = false
             tabSession.reset()
             browserOpened = false
-            leftForBrowser = false
         }
         routingJob = lifecycleScope.launch {
             try {
@@ -130,12 +155,12 @@ class BookmarkWindowActivity : ComponentActivity() {
                     val callback = hostTask()?.let(tabSession::callbackFor)
                     val result = BrowserLauncher.openInBookmarkTask(this@BookmarkWindowActivity, bookmark, callback)
                     if (!result.customTab) {
-                        if (result.opened) closeHost() else fail(result.message ?: "暂时无法打开收藏")
+                        if (result.opened) leaveHost() else fail(result.message ?: "暂时无法打开收藏")
                         return@launch
                     }
                     browserOpened = true
                     hasHostedTab = true
-                    setHostExcluded(false)
+                    includeInRecents()
                 }
                 refreshTaskDescription(bookmark, container.iconResolver)
             } catch (cancelled: CancellationException) {
@@ -171,7 +196,7 @@ class BookmarkWindowActivity : ComponentActivity() {
     private fun fail(message: String) {
         Log.w("BookmarkWindow", message)
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        closeHost()
+        leaveHost()
     }
 
     private companion object {
@@ -180,46 +205,113 @@ class BookmarkWindowActivity : ComponentActivity() {
     }
 }
 
-/** Retains the browser callback when Android recreates the bookmark host. */
-internal class BookmarkTabSession : ViewModel() {
+private fun ActivityManager.AppTask.trace(event: String) {
+    if (!Log.isLoggable("BookmarkWindow", Log.DEBUG)) return
+    val info = runCatching { taskInfo }.getOrNull() ?: return
+    val excluded = info.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS != 0
+    Log.d("BookmarkWindow", "$event task=${info.persistentId} top=${info.topActivity} count=${info.numActivities} excluded=$excluded")
+}
+
+/** A departing browser may still be counted at onResume, and a returning one may arrive late. */
+internal suspend fun awaitEmptyHost(isEmpty: () -> Boolean): Boolean {
+    var empty = isEmpty()
+    repeat(20) {
+        delay(50)
+        val next = isEmpty()
+        if (empty && next) return true
+        empty = next
+    }
+    return false
+}
+
+/** The card always remains included. Track only whether the next visit needs a new tab. */
+internal class BookmarkTabSession(application: Application, private val state: SavedStateHandle) :
+    AndroidViewModel(application) {
     private var callback: CustomTabsCallback? = null
-    private var restoreJob: Job? = null
+    private var rejoinCheck: Job? = null
+    private var watcher: Application.ActivityLifecycleCallbacks? = null
+    var parked: Boolean
+        get() = state["parked"] ?: false
+        private set(value) { state["parked"] = value }
 
     fun reset() {
         callback = null
-        restoreJob?.cancel()
+        stopWatching()
+        parked = false
+    }
+
+    fun park(task: ActivityManager.AppTask?) {
+        stopWatching()
+        parked = true
+        if (task == null) return
+        // Expansion can reparent the browser and Back can close it between two samples.
+        // The activity underneath PiP pauses at that handoff, even with no browser callback.
+        watcher = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPaused(activity: Activity) { checkRejoined(task) }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }.also { getApplication<Application>().registerActivityLifecycleCallbacks(it) }
+        observeTask(task)
+    }
+
+    private fun stopWatching() {
+        watcher?.let { getApplication<Application>().unregisterActivityLifecycleCallbacks(it) }
+        watcher = null
+        rejoinCheck?.cancel()
+    }
+
+    private fun checkRejoined(task: ActivityManager.AppTask): Boolean {
+        if (!parked) return true
+        val info = runCatching { task.taskInfo }.getOrNull() ?: return false
+        if (info.numActivities <= 1) return false
+        task.trace("rejoined")
+        parked = false
+        stopWatching()
+        return true
+    }
+
+    // Fall back to bounded sampling when the app underneath belongs to another process.
+    private fun observeTask(task: ActivityManager.AppTask) {
+        if (!parked) return
+        rejoinCheck?.cancel()
+        rejoinCheck = viewModelScope.launch {
+            repeat(12) {
+                if (checkRejoined(task)) return@launch
+                delay(50)
+            }
+            for (attempt in 0..5) {
+                if (checkRejoined(task)) return@launch
+                delay(400L shl attempt)
+            }
+            checkRejoined(task)
+        }
     }
 
     @OptIn(ExperimentalMinimizationCallback::class)
     fun callbackFor(task: ActivityManager.AppTask): CustomTabsCallback = object : CustomTabsCallback() {
         override fun onMinimized(extras: Bundle) {
-            if (callback === this) restoreJob?.cancel()
+            if (callback === this) task.trace("minimized")
         }
 
         override fun onUnminimized(extras: Bundle) {
-            restoreCard()
+            if (callback !== this) return
+            task.trace("expanded")
+            observeTask(task)
         }
 
         override fun onNavigationEvent(navigationEvent: Int, extras: Bundle?) {
-            if (navigationEvent == CustomTabsCallback.TAB_SHOWN) restoreCard()
-        }
-
-        private fun restoreCard() {
-            if (callback !== this) return
-            restoreJob?.cancel()
-            restoreJob = viewModelScope.launch {
-                // Android can deliver this callback before moving the browser back into its task.
-                withTimeoutOrNull(2_000) {
-                    while (true) {
-                        val info = runCatching { task.taskInfo }.getOrNull() ?: return@withTimeoutOrNull
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || info.numActivities > 1) {
-                            runCatching { task.setExcludeFromRecents(false) }
-                            return@withTimeoutOrNull
-                        }
-                        delay(50)
-                    }
-                }
-            }
+            if (callback !== this || navigationEvent != CustomTabsCallback.TAB_SHOWN) return
+            task.trace("shown")
+            observeTask(task)
         }
     }.also { callback = it }
+
+    override fun onCleared() {
+        callback = null
+        stopWatching()
+    }
 }

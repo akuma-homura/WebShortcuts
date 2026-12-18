@@ -13,7 +13,7 @@
 
 ## 数据与事务
 
-`BookmarkItem.id` 是不可变稳定 ID（新建默认 UUID），同时作为桌面快捷方式 ID。`BookmarkRepository` 使用私有 `bookmarks.json`，通过 Android `AtomicFile` 写入。磁盘提交成功后才发布新的 `StateFlow`，文件损坏时保留原文件并阻止写入，不把读取失败当作空列表。
+`BookmarkItem.id` 是收藏的稳定 ID（新建默认 UUID）。`BookmarkRepository` 使用私有 `bookmarks.json`，通过 Android `AtomicFile` 写入。磁盘提交成功后才发布新的 `StateFlow`，文件损坏时保留原文件并阻止写入，不把读取失败当作空列表。
 
 JSON schemaVersion 为 4，读取兼容旧列表格式和 v1–3 字段；旧数据默认没有标签，读取不改写文件。模型保存图标/私有原图的相对路径、归一化裁切坐标和来源元数据，不把图片写入 JSON 或 SharedPreferences。主应用、透明路由 Activity 使用同一个 Application 容器中的 Repository。
 
@@ -40,11 +40,13 @@ JSON schemaVersion 为 4，读取兼容旧列表格式和 v1–3 字段；旧数
 
 ## 桌面与浏览器
 
-固定与更新都使用稳定 UUID 和显式 `ShortcutRouterActivity` Intent，Intent 中不保存 URL。透明路由按 UUID 读取最新 URL，再通过 `BookmarkWindows` 打开对应窗口。删除收藏会禁用对应的系统快捷方式；即使设备没有立即禁用，路由也不会打开被删除的旧 URL。
+每次请求固定都分配独立 UUID。`ShortcutInfo.extras` 记录所属收藏 ID，显式 `ShortcutRouterActivity` Intent 只携带收藏 ID。路由读取最新配置，再通过 `BookmarkWindows` 打开对应窗口。更新、停用及导入恢复均查询系统的已固定列表，按收藏 ID 分组，缺少元数据的旧图标沿用其系统 ID。同一收藏的图标只渲染一次，原地批量更新。取消请求和移除图标无需清理本地映射。删除收藏会停用全部对应入口，即使启动器未及时同步，路由也无法打开已删除的网址。
 
 `requestPinShortcut()` 返回 true 表示系统接受请求，仍需用户在启动器中确认。`updateShortcuts()` 返回 true 表示平台接受更新，并不能保证 OEM 启动器已经立即重绘；限流或拒绝时提供重试入口。
 
-在线收藏以独立的 `BookmarkWindowActivity` document task 为根，任务匹配键是收藏 UUID，不是可编辑的网址；不同收藏即使网址相同也分开，重复打开同一收藏复用任务卡片并读取最新保存的网址和浏览器。Custom Tab 位于该根之上，返回关闭网页时移除空窗口；应用的 launcher task 保持独立，MainActivity 使用 singleTask，点击应用图标时也会清理旧版本遗留在主界面之上的网页。旧桌面入口仍经透明路由转发，路由不使用应用主任务的 affinity。普通浏览器可能按其自身规则合并窗口。
+在线收藏以独立的 `BookmarkWindowActivity` document task 为根。所有指向同一收藏的图标共用一个任务 URI，显式打开时按收藏 ID 读取最新网址和浏览器。不同收藏即使网址相同也分开。主界面使用独立的 `singleTask`，透明路由不使用主任务的 affinity。普通浏览器可能按自身规则合并窗口。
+
+Custom Tab 位于收藏任务之上。画中画可能把网页临时移到另一个任务。宿主重新获得焦点且连续确认只剩自身时，只退到后台，保留原卡片和小窗的父任务。宿主停止后记录可重开状态。浏览器回到任务时，用任务栈和可选的浏览器回调清除此状态。卡片可见性不依赖回调。下一次回到仍为空的任务时才按收藏 ID 重新打开。手动移除任务或替换会话会取消对应检查。首次启动失败或直接回退到普通浏览器时清理从未承载网页的宿主。
 
 优先选择 Chrome 的 Custom Tabs 提供者，否则使用其他提供者，最后退回可处理网址的系统浏览器。不创建 WebView，也不使用隔离的临时浏览会话。应用无权读取浏览器 Cookie。
 

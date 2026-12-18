@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
@@ -33,6 +35,7 @@ import android.graphics.Color
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +47,12 @@ class BookmarkWindowsTest {
     private val context get() = instrumentation.targetContext
     private val application get() = context.applicationContext as WebShortcutsApplication
     private val manager get() = context.getSystemService(ActivityManager::class.java)
+    private val testLauncherUi get() = InstrumentationRegistry.getArguments().getString("testLauncherPins") == "true" &&
+        android.os.Build.HARDWARE == "ranchu"
+    private val launcherPackage by lazy {
+        shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+            .trim().substringAfterLast('\n').substringBefore('/')
+    }
     private val opened = LinkedBlockingQueue<Intent>()
     private var browserInstance: String? = null
     private var scenario: ActivityScenario<MainActivity>? = null
@@ -76,6 +85,73 @@ class BookmarkWindowsTest {
             .forEach { it.finishAndRemoveTask() }
         scenario?.close()
         setFixtureEnabled(false)
+    }
+
+    @Test fun twoLauncherPositionsOpenTheSameEditedBookmark() = runBlocking {
+        // Only opt in on the disposable CI emulator. Never place icons on a developer's phone.
+        assumeTrue(testLauncherUi)
+        val platform = context.getSystemService(ShortcutManager::class.java)
+        val publisher = application.container.shortcutPublisher
+        val original = BookmarkItem(title = "PinA", url = "https://example.invalid/original",
+            selectedIconSource = IconSourceMode.GENERATED)
+        application.container.repository.save(original)
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        val automation = instrumentation.uiAutomation
+        val main = collection()
+        repeat(2) { index ->
+            await("The app must be in the foreground to request a pin") { main.hasWindowFocus() }
+            assertTrue(publisher.pin(original))
+            await("Launcher should show the system pin confirmation") {
+                val root = automation.rootInActiveWindow ?: return@await false
+                val actions = root.findAccessibilityNodeInfosByViewId("${root.packageName}:id/actions_container")
+                actions.singleOrNull()?.findAccessibilityNodeInfosByText("Add to home screen")
+                    ?.any { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) } == true
+            }
+            await("Launcher must accept pin ${index + 1}") { platform.pinnedShortcuts.size == index + 1 }
+            collection()
+        }
+        val edited = original.copy(title = "PinB", url = "https://example.invalid/edited",
+            browserPackage = instrumentation.context.packageName)
+        application.container.repository.save(edited)
+        assertEquals(ShortcutUpdate.REQUESTED, publisher.update(edited))
+        val pins = platform.pinnedShortcuts
+        assertEquals(2, pins.map { it.id }.distinct().size)
+        assertTrue(pins.all { it.shortLabel.toString() == edited.title })
+
+        var task = -1
+        repeat(2) { index ->
+            home()
+            val icons = launcherIcons(edited.title)
+            if (index == 0) {
+                automation.waitForIdle(500, 5000)
+                captureScreen("two-launcher-pins.png")
+            }
+            opened.clear()
+            assertTrue(icons[index].performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val openedTask = browserTask(edited)
+            if (index == 0) task = openedTask else assertEquals(task, openedTask)
+        }
+    }
+
+    private fun launcherIcons(label: String): List<AccessibilityNodeInfo> {
+        // Launcher3 places new icons on the first non-default workspace page.
+        val display = context.resources.displayMetrics
+        var icons = emptyList<AccessibilityNodeInfo>()
+        var nextSwipe = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        await("Both updated icons should be visible in separate cells") {
+            icons = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)
+                .orEmpty().filter { it.isVisibleToUser && it.isClickable && it.text?.toString() == label }
+                .distinctBy { Rect().apply { it.getBoundsInScreen(this) } }
+                .sortedBy { Rect().apply { it.getBoundsInScreen(this) }.left }
+            if (icons.size == 2) return@await true
+            if (System.nanoTime() >= nextSwipe) {
+                val y = display.heightPixels / 2
+                shell("input swipe ${display.widthPixels * 4 / 5} $y ${display.widthPixels / 5} $y 300")
+                nextSwipe = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            }
+            false
+        }
+        return icons
     }
 
     @Test fun bookmarkCardsAreSeparateReuseTheirIdAndNeverReplaceTheAppLauncher() = runBlocking {
@@ -126,14 +202,23 @@ class BookmarkWindowsTest {
             it.taskInfo?.baseIntent?.component?.className == BookmarkWindowActivity::class.java.name
         })
 
-        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        await("Closing a tab must hide its empty bookmark card") { !hasVisibleTask(firstTask) }
-        assertTrue(manager.appTasks.any { it.taskInfo?.taskId == secondTask })
-        val returnedMain = collection()
-        assertEquals(main.taskId, returnedMain.taskId)
-        assertEquals("A hidden anchor must remain reusable", firstTask, open(returnedMain, edited))
-        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        await("The reused empty card must hide again") { !hasVisibleTask(firstTask) }
+        repeat(2) {
+            val lastInstance = browserInstance
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            awaitBackgroundCard(firstTask, main)
+            assertTrue(hasVisibleTask(secondTask))
+            if (!main.hasWindowFocus()) assertEquals(main.taskId, collection().taskId)
+            opened.clear()
+            selectCard(firstTask)
+            assertEquals(firstTask, browserTask(edited))
+            assertNotEquals(lastInstance, browserInstance)
+        }
+        // Exercise removal of the same task as a swipe from Recents, without screen coordinates.
+        assertEquals(main.taskId, collection().taskId)
+        manager.appTasks.single { it.taskInfo?.taskId == firstTask }.finishAndRemoveTask()
+        await("A removed card must disappear") { manager.appTasks.none { it.taskInfo?.taskId == firstTask } }
+        assertTrue(hasVisibleTask(secondTask))
+        assertNotEquals(firstTask, open(collection(), edited))
     }
 
     @Test
@@ -154,24 +239,48 @@ class BookmarkWindowsTest {
             instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(bookmark.url)
                 ?.firstOrNull()?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         }
-        // MainActivity can resume before the recreated host finishes moving to the back.
-        // Let the host finish hiding so EXPAND cannot race that transition and lose focus.
-        await("The hidden fixture host must stop with the collection focused beneath PiP") {
-            var settled = false
-            instrumentation.runOnMainSync {
-                settled = main.hasWindowFocus() && ActivityLifecycleMonitorRegistry.getInstance()
-                    .getActivitiesInStage(Stage.STOPPED).filterIsInstance<BookmarkWindowActivity>()
-                    .any { it.taskId == task }
-            }
-            settled && instrumentation.uiAutomation.windows.any { it.isInPictureInPictureMode }
-        }
         assertMinimizedAndRestore(task, main)
         // Android may retain a separate task after PiP; the actual browser instance and page
         // must survive, irrespective of the system-assigned browser task ID.
-        browserTask(bookmark)
+        val expandedTask = browserTask(bookmark)
         assertEquals(instance, browserInstance)
-        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        await("A finished browser must not expose an empty bookmark card") { !hasVisibleTask(task) }
+        assertTrue(hasVisibleTask(task))
+        if (expandedTask == task) {
+            collection()
+            opened.clear()
+            selectCard(task)
+            assertEquals(task, browserTask(bookmark))
+            assertEquals(instance, browserInstance)
+        }
+        opened.clear()
+        assertTrue(instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        awaitBackgroundCard(task, main)
+        assertNull("Back immediately after expansion must not relaunch the browser", opened.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun dismissingPipKeepsTheCardAndSelectingItReadsFreshData() = runBlocking {
+        val original = BookmarkItem(title = "Dismiss window", url = "https://example.invalid/before",
+            browserPackage = instrumentation.context.packageName)
+        application.container.repository.save(original)
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        val main = collection()
+        val task = open(main, original)
+        val instance = browserInstance
+        await("Minimize the test browser") {
+            instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(original.url)
+                ?.firstOrNull()?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        awaitBackgroundCard(task, main, pip = true)
+        opened.clear()
+        dismissPip(task, main)
+        assertNull("Closing PiP must not start another tab", opened.poll(500, TimeUnit.MILLISECONDS))
+        val edited = original.copy(title = "After dismissal", url = "https://example.invalid/after")
+        application.container.repository.save(edited)
+        recreateHost(task)
+        assertTaskArtwork(task, edited)
+        selectCard(task)
+        assertEquals(task, browserTask(edited))
+        assertNotEquals(instance, browserInstance)
     }
 
     @Test
@@ -203,35 +312,84 @@ class BookmarkWindowsTest {
             } == true
         }
         await("The restored Chrome window must have its original bookmark card") { hasVisibleTask(task) }
+        if (testLauncherUi) {
+            showRecents("recents-after-chrome-expand.png")
+            home()
+        }
         assertEquals(main.taskId, collection().taskId)
         assertTrue("Switching tasks must keep the restored bookmark card in Recents", hasVisibleTask(task))
-        manager.appTasks.first { it.taskInfo?.taskId == task }.moveToFront()
+        selectCard(task)
         await("Selecting the bookmark card must return to the restored Chrome window") {
             instrumentation.uiAutomation.rootInActiveWindow?.let {
                 it.packageName?.toString() == "com.android.chrome" && it.windowId == browserWindow
             } == true
         }
-        clickView("com.android.chrome:id/close_button")
-        await("Closing Chrome must dismiss its browser window") {
-            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() != "com.android.chrome"
+        clickView("com.android.chrome:id/custom_tabs_minimize_button")
+        awaitBackgroundCard(task, main, pip = true)
+        dismissPip(task, main)
+        if (testLauncherUi) {
+            showRecents("recents-after-chrome-pip.png")
+            // The disposable Pixel Launcher centers the most recent card. Exercise a real
+            // overview tap, including Android's task launch path after the browser exited.
+            val display = context.resources.displayMetrics
+            shell("input tap ${display.widthPixels / 2} ${display.heightPixels / 2}")
+        } else selectCard(task)
+        await("The same card must open a new Chrome tab after PiP dismissal") {
+            manager.appTasks.any {
+                val info = it.taskInfo
+                info?.taskId == task && info.topActivity?.packageName == "com.android.chrome"
+            } && instrumentation.uiAutomation.rootInActiveWindow?.let {
+                it.packageName?.toString() == "com.android.chrome" && it.windowId != browserWindow &&
+                    it.findAccessibilityNodeInfosByViewId("com.android.chrome:id/close_button").isNotEmpty()
+            } == true
         }
-        await("Closing Chrome must hide the empty bookmark card") { !hasVisibleTask(task) }
-        assertEquals(main.taskId, collection().taskId)
+        clickView("com.android.chrome:id/close_button")
+        awaitBackgroundCard(task, main)
+    }
+
+    private fun showRecents(screenshot: String) {
+        val automation = instrumentation.uiAutomation
+        assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS))
+        await("The launcher must show Recents") {
+            automation.windows.any { it.root?.packageName?.toString() == launcherPackage }
+        }
+        automation.waitForIdle(500, 5000)
+        captureScreen(screenshot)
+    }
+
+    private fun selectCard(task: Int) {
+        assertTrue("Card must be available in Recents", hasVisibleTask(task))
+        manager.appTasks.single { it.taskInfo?.taskId == task }.moveToFront()
+    }
+
+    private fun awaitBackgroundCard(task: Int, main: MainActivity, pip: Boolean = false) {
+        // Android can put Home directly behind a task selected from Recents. In either
+        // case the original task must be stopped, still in Recents, and free of a tab.
+        await("The card must stay in Recents with the collection or Home focused (PiP=$pip)") {
+            var settled = false
+            instrumentation.runOnMainSync {
+                settled = ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(Stage.STOPPED).filterIsInstance<BookmarkWindowActivity>()
+                    .any { it.taskId == task }
+            }
+            val automation = instrumentation.uiAutomation
+            val windows = automation.windows
+            settled && hasVisibleTask(task, empty = true) &&
+                (main.hasWindowFocus() || windows.any { it.isFocused && it.root?.packageName?.toString() == launcherPackage }) &&
+                windows.any { it.isInPictureInPictureMode } == pip
+        }
+    }
+
+    private fun dismissPip(task: Int, main: MainActivity) {
+        await("Android must accept the floating window's dismiss action") {
+            instrumentation.uiAutomation.windows.firstOrNull { it.isInPictureInPictureMode }
+                ?.root?.performAction(AccessibilityNodeInfo.ACTION_DISMISS) == true
+        }
+        awaitBackgroundCard(task, main)
     }
 
     private fun assertMinimizedAndRestore(task: Int, main: MainActivity) {
-        await("The browser must enter real Android picture-in-picture") {
-            instrumentation.uiAutomation.windows.any { it.isInPictureInPictureMode }
-        }
-        await("Minimization must hide its empty host without closing the floating browser") { !hasVisibleTask(task) }
-        await("The original collection must resume beneath the floating browser") {
-            var collectionResumed = false
-            instrumentation.runOnMainSync {
-                collectionResumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                    .any { it === main }
-            }
-            collectionResumed && instrumentation.uiAutomation.windows.any { it.isInPictureInPictureMode }
-        }
+        awaitBackgroundCard(task, main, pip = true)
         // PiP accessibility bounds can describe the unscaled app surface. Use Android's actual
         // full-screen action instead of coordinates, which can hit the collection underneath.
         await("Android must accept the floating window's full-screen action") {
@@ -270,9 +428,10 @@ class BookmarkWindowsTest {
         }
     }
 
-    private fun hasVisibleTask(task: Int): Boolean = manager.appTasks.any {
+    private fun hasVisibleTask(task: Int, empty: Boolean = false): Boolean = manager.appTasks.any {
         val info = it.taskInfo
-        info?.taskId == task && info.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS == 0
+        info?.taskId == task && (!empty || info.numActivities == 1) &&
+            info.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS == 0
     }
 
     private fun recreateHost(task: Int) {
@@ -331,11 +490,12 @@ class BookmarkWindowsTest {
         shell("am start -W -a android.intent.action.MAIN -c android.intent.category.HOME")
     }
 
-    private fun shell(command: String) {
+    private fun shell(command: String): String {
         val output = ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand(command)
         ).use { it.readBytes().toString(Charsets.UTF_8) }
         assertFalse(output, output.contains("Error:"))
+        return output
     }
 
     private fun open(activity: MainActivity, bookmark: BookmarkItem): Int {
@@ -358,17 +518,21 @@ class BookmarkWindowsTest {
             if (condition()) return
             Thread.sleep(50)
         }
-        val file = File(context.getExternalFilesDir(null), "screenshots/pip-timeout-${System.currentTimeMillis()}.png")
-        file.parentFile!!.mkdirs()
-        instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
-        }
+        captureScreen("window-timeout-${System.currentTimeMillis()}.png")
         val windows = instrumentation.uiAutomation.windows.joinToString("\n") {
             "window=${it.id}, pip=${it.isInPictureInPictureMode}, package=${it.root?.packageName}"
         }
         val tasks = manager.appTasks.joinToString("\n") { runCatching { it.taskInfo.toString() }.getOrDefault("task unavailable") }
         fail("$message\n$windows\n$tasks")
+    }
+
+    private fun captureScreen(name: String) {
+        val file = File(context.getExternalFilesDir(null), "screenshots/$name")
+        file.parentFile!!.mkdirs()
+        instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
     }
 
     private fun setFixtureEnabled(enabled: Boolean) {
