@@ -1,0 +1,41 @@
+name: Verify and publish archived CI 166
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/recover-ci-166.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: '49551822338'
+          artifact-ids: '16885826196'
+          merge-multiple: true
+          digest-mismatch: error
+          path: signed
+      - name: Verify original APK and finish the matching draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=ci-166-cc93a42
+          sha=cc93a4274623e173e4888a6140a5ffd685b65561
+          name=WebShortcuts-$tag-release.apk
+          expected=823e51bf4818f15f032669fde8835f2c936fa64e1fb8cf79904b578f89d718ce
+          mv signed/app-release.apk "$name"
+          echo "$expected  $name" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -p "$name" META-INF/version-control-info.textproto | grep -F "revision: \"$sha\""
+          gh api "repos/$GH_REPO/releases/488405397" | jq -e --arg tag "$tag" --arg sha "$sha" '.draft and .prerelease and .tag_name == $tag and .target_commitish == $sha and (.assets | length == 0)'
+          gh release upload "$tag" "$name" SHA256SUMS.txt
+          gh release download "$tag" --dir verified
+          cmp SHA256SUMS.txt verified/SHA256SUMS.txt
+          (cd verified && sha256sum -c SHA256SUMS.txt)
+          gh release edit "$tag" --draft=false --prerelease --latest=false
