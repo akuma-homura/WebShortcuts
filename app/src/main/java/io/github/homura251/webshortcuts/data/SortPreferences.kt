@@ -7,9 +7,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Local display preferences are deliberately excluded from backups. */
 class SortPreferences(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("sorting", Context.MODE_PRIVATE)
-    private val defaults = LibrarySortPreferences(bookmarks = read("bookmarks", BookmarkSortField.TITLE))
-    private val mutableState = MutableStateFlow(defaults.copy(
-        bookmarkDirection = read("bookmark_direction", defaults.bookmarkDirection),
+    private val mutableState = MutableStateFlow(LibrarySortPreferences(
+        bookmarks = read("bookmarks", BookmarkSortField.CREATED_AT),
+        bookmarkDirection = read("bookmark_direction", SortDirection.DESCENDING),
         tags = read("tags", TagSortField.NAME),
         tagDirection = read("tag_direction", SortDirection.ASCENDING),
         folders = read("folders", FolderSortField.NAME),

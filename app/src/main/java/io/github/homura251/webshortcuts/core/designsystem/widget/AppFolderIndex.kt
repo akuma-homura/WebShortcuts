@@ -251,7 +251,7 @@ internal fun AppFolderEntry(
         supportingContent = {
             Text(
                 if (childCount > 0) stringResource(R.string.folder_contents_count, count, childCount)
-                else stringResource(if (ungrouped) R.string.folder_ungrouped_count else R.string.folder_shortcut_count, count),
+                else stringResource(if (ungrouped) R.string.folder_ungrouped_count else R.string.tag_bookmark_count, count),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

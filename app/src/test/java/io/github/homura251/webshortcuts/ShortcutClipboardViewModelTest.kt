@@ -85,30 +85,6 @@ class ShortcutClipboardViewModelTest {
         idle()
     }
 
-    @Test fun pasteIntoChildKeepsTheParentOpenAndDoesNotMoveTheOtherShortcut() = runBlocking {
-        val vm = launch()
-        vm.openFolder(FolderRoute("a"))
-        vm.stageShortcuts(setOf(firstKey), cut = false)
-        vm.pasteHere()
-        vm.idle()
-        val before = repo.librarySnapshot()
-        val copy = before.entries.single { it.bookmarkId == item.id && it.entryId != firstKey }
-        vm.stageShortcuts(setOf(copy.entryId), cut = true)
-        vm.pasteHere(FolderRoute("missing"))
-        assertNotNull(vm.state.value.clipboard)
-        assertEquals(before, repo.librarySnapshot())
-        vm.pasteHere(FolderRoute("ab"))
-        vm.idle()
-        assertEquals(FolderRoute("a"), vm.state.value.activeFolder)
-        assertNull(vm.state.value.clipboard)
-        val after = repo.librarySnapshot()
-        assertEquals("a", after.entries.single { it.entryId == firstKey }.folderId)
-        assertEquals(copy.entryId, LibraryEntries.inFolder(after, "ab").single().entryId)
-        assertEquals(before.bookmarks, after.bookmarks)
-        vm.undo()
-        assertEquals(before, repo.librarySnapshot())
-    }
-
     @Test fun batchCopyAndCutKeepEveryEntryIdentityAndUndoTheirOwnTransaction() = runBlocking {
         val vm = launch()
         vm.openFolder(FolderRoute("a"))

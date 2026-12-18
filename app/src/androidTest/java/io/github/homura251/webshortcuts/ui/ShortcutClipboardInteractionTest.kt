@@ -4,13 +4,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -70,15 +70,15 @@ class ShortcutClipboardInteractionTest {
             collection.performScrollToKey(second)
             compose.onNodeWithTag("bookmark_card_$second").performSemanticsAction(SemanticsActions.OnLongClick)
             compose.onNodeWithTag("cut_shortcut_$second").performScrollTo().performClick()
-            // Wait for the dialog window to give input back to the activity before tapping the child.
+            // Wait for the dialog window to give input back to the activity before navigating into the child.
             compose.waitUntil(10_000) {
                 vm.state.value.clipboard?.cut == true && compose.activity.hasWindowFocus()
             }
             compose.onNodeWithTag("library_context_menu").assertDoesNotExist()
             paste.assertIsDisplayed().assertIsNotEnabled()
-            collection.performScrollToIndex(0)
+            collection.performScrollToNode(hasTestTag("folder_open_${child.id}"))
             compose.onNodeWithTag("folder_open_${child.id}").performScrollTo()
-                .assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+                .assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(10_000) { vm.state.value.activeFolder?.id == child.id }
             paste.assertIsDisplayed().assertIsEnabled()
             assertEquals(listOf(parent.id, parent.id), locations().map { it.folderId })

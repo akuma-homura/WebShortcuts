@@ -39,18 +39,6 @@ class SortingViewModelTest {
     }
     @After fun teardown() { stores.forEach(ViewModelStore::clear); Dispatchers.resetMain() }
 
-    @Test fun anUnsetDrawerStartsAtAZAndPreservesExistingTimeAndManualChoices() {
-        application.getSharedPreferences("sorting", android.content.Context.MODE_PRIVATE).edit().clear().apply()
-        val settings = SortPreferences(application)
-        assertEquals(BookmarkSortField.TITLE, settings.state.value.bookmarks)
-        assertEquals(SortDirection.ASCENDING, settings.state.value.bookmarkDirection)
-        for (field in listOf(BookmarkSortField.CREATED_AT, BookmarkSortField.UPDATED_AT, BookmarkSortField.MANUAL)) {
-            val choice = LibrarySortPreferences(bookmarks = field, bookmarkDirection = SortDirection.DESCENDING)
-            settings.update(choice)
-            assertEquals(choice, SortPreferences(application).state.value)
-        }
-    }
-
     @Test fun automaticSortCannotBeOrganizedAndManualModeBlocksCompetingActions() = runBlocking {
         seed()
         val vm = vm()

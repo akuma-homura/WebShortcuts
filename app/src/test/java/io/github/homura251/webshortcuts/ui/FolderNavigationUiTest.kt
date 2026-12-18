@@ -100,7 +100,7 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("bookmark_collection").assertDoesNotExist()
         compose.onNodeWithTag("folder_query").performTextInput("doc")
         compose.onNodeWithTag("folder_open_a").assertDoesNotExist()
-        compose.onNodeWithTag("folder_open_b").assertTextContains("2 个快捷方式").performClick()
+        compose.onNodeWithTag("folder_open_b").assertTextContains("2 条收藏").performClick()
         compose.onNodeWithTag("open_tag_filter").assertIsEnabled()
         compose.onNodeWithTag("source_filter_ALL").assertIsSelected()
         compose.onNodeWithTag(card("site-1")).assertIsDisplayed()
@@ -225,7 +225,7 @@ class FolderNavigationUiTest {
         home = home.copy(entries = home.entries + owner.copy(entryId = "second", sortOrder = 2))
             .selectPage(HomePage.FOLDERS)
         showHome()
-        compose.onNodeWithTag("folder_open_b").assertTextContains("3 个快捷方式").performClick()
+        compose.onNodeWithTag("folder_open_b").assertTextContains("3 条收藏").performClick()
         listOf(owner.entryId, "second").forEach { key ->
             compose.onNodeWithTag("bookmark_collection").performScrollToKey(key)
             compose.onNodeWithTag("bookmark_card_$key").assertIsDisplayed()
@@ -258,22 +258,6 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("folder_back").assertDoesNotExist()
     }
 
-    @Test fun holdingAChildPastesOnlyTheSelectedShortcutWithoutLeavingTheParent() {
-        val second = home.entries.first().copy(entryId = "second", sortOrder = 2)
-        home = home.copy(folders = folders + BookmarkFolder("child", "Nested", "b"),
-            entries = home.entries + second).openFolder(FolderRoute("b"))
-        val selection = setOf(second.entryId)
-        home = home.copy(clipboard = home.stageClipboard(selection, cut = true, epoch = 0))
-        var target: FolderRoute? = null
-        showHome(shortcuts = ShortcutActions(paste = { target = it }))
-        compose.onNodeWithTag("clipboard_paste").assertIsNotEnabled()
-        compose.onNodeWithTag("folder_open_child").performTouchInput { longClick() }
-        compose.onNodeWithTag("directory_paste").assertIsEnabled().performClick()
-        assertEquals(FolderRoute("child"), target)
-        assertEquals(FolderRoute("b"), home.activeFolder)
-        compose.onNodeWithTag("library_context_menu").assertDoesNotExist()
-    }
-
     @Test fun cutFolderCanTravelWithBreadcrumbButCannotBePastedIntoItselfOrAChild() {
         home = home.copy(folders = home.folders + BookmarkFolder("child", "Nested", "b"))
             .selectPage(HomePage.FOLDERS).openFolder(FolderRoute("b"))
@@ -282,7 +266,7 @@ class FolderNavigationUiTest {
         showHome(shortcuts = ShortcutActions(
             cutFolder = { id -> home = home.copy(clipboard = LibraryClipboard.Folder(initial.single { it.id == id }, 0L)) },
             paste = {
-                pasted = (home.clipboard as LibraryClipboard.Folder).original.id to it?.id
+                pasted = (home.clipboard as LibraryClipboard.Folder).original.id to home.activeFolder?.id
                 home = home.copy(clipboard = null)
             },
             cancel = { home = home.copy(clipboard = null) },
@@ -290,9 +274,6 @@ class FolderNavigationUiTest {
         compose.onNodeWithTag("directory_menu").performClick()
         compose.onNodeWithTag("folder_cut_b").performScrollTo().performClick()
         compose.onNodeWithTag("clipboard_paste").assertIsNotEnabled()
-        compose.onNodeWithTag("folder_open_child").performTouchInput { longClick() }
-        compose.onNodeWithTag("directory_paste").assertDoesNotExist()
-        compose.onNode(hasText("取消") and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithTag("folder_open_child").performClick()
         compose.onNodeWithTag("clipboard_paste").assertIsNotEnabled()
         compose.onNodeWithTag("breadcrumb_root").performClick()

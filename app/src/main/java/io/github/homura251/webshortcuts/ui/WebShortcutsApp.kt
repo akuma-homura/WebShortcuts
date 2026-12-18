@@ -207,7 +207,7 @@ fun WebShortcutsApp(
             showSorting = if (state.inFolder && state.activeFolder?.id == null) OrderTarget.BOOKMARKS.name
                 else OrderTarget.FOLDERS.name
         },
-        onCut = shortcuts.cutFolder, onPaste = shortcuts.paste,
+        onCut = shortcuts.cutFolder, onPaste = shortcuts.paste.takeIf { canPaste },
     )
 
     // Consume Back while an operation owns this page. Selection, reordering and dialogs
@@ -253,8 +253,7 @@ fun WebShortcutsApp(
         topBar = {
             AppLibraryTopBar(
                 title = title,
-                subtitle = if (state.folderIndex) null else stringResource(
-                    if (state.inFolder) R.string.folder_shortcut_count else R.string.tag_bookmark_count, scopeCount),
+                subtitle = if (state.folderIndex) null else stringResource(R.string.tag_bookmark_count, scopeCount),
                 onBack = if (state.inFolder) ({ navigate(onNavigateBack) }) else null,
                 selectionCount = if (state.selectionMode) state.selectedIds.size else null,
                 onCancelSelection = tagActions.cancelSelection,
@@ -301,7 +300,7 @@ fun WebShortcutsApp(
                 enabled = navigationEnabled, canPaste = canPaste, onCancel = shortcuts.cancel,
                 onPaste = {
                     if (state.page == HomePage.BOOKMARKS) navigate { onPageChange(HomePage.FOLDERS) }
-                    else shortcuts.paste(state.activeFolder)
+                    else shortcuts.paste()
                 },
             ) else AppLibraryBar(
                 foldersSelected = state.page == HomePage.FOLDERS,

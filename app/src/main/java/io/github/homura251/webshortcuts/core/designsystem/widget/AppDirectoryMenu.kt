@@ -68,7 +68,6 @@ internal fun AppDirectoryMenu(
     onCreate: () -> Unit,
     onAdd: () -> Unit,
     onPaste: (() -> Unit)?,
-    pasteToUnfiled: Boolean,
     onSort: () -> Unit,
     onCut: (String) -> Unit,
     onOperation: (FolderOperation) -> Unit,
@@ -76,10 +75,9 @@ internal fun AppDirectoryMenu(
 ) {
     val title = folder?.name ?: stringResource(if (unfiled) R.string.folder_ungrouped else R.string.directory_root)
     val commands = buildList {
-        if (onPaste != null) add(ContextCommand(
-            if (pasteToUnfiled) R.string.shortcut_paste_unfiled else R.string.directory_paste,
-            AppSymbols.ContentPaste, "directory_paste", enabled, run = onPaste))
         if (current) {
+            if (onPaste != null) add(ContextCommand(R.string.directory_paste, AppSymbols.ContentPaste,
+                "directory_paste", enabled) { onPaste() })
             add(ContextCommand(R.string.directory_new_bookmark, AppSymbols.BookmarkBorder, "directory_add", enabled, run = onAdd))
         } else if (folder != null) {
             add(ContextCommand(R.string.directory_open, AppSymbols.FolderOpen, "folder_enter_${folder.id}", enabled) {

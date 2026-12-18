@@ -20,8 +20,8 @@ enum class FolderSortField { NAME, COUNT, MANUAL }
 enum class SortDirection { ASCENDING, DESCENDING }
 
 data class LibrarySortPreferences(
-    val bookmarks: BookmarkSortField = BookmarkSortField.TITLE,
-    val bookmarkDirection: SortDirection = if (bookmarks.calendar) SortDirection.DESCENDING else SortDirection.ASCENDING,
+    val bookmarks: BookmarkSortField = BookmarkSortField.CREATED_AT,
+    val bookmarkDirection: SortDirection = SortDirection.DESCENDING,
     val tags: TagSortField = TagSortField.NAME,
     val tagDirection: SortDirection = SortDirection.ASCENDING,
     val folders: FolderSortField = FolderSortField.NAME,

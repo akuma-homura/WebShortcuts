@@ -17,13 +17,12 @@ sealed class LibraryClipboard(val count: Int, val cut: Boolean, internal val epo
     internal class Folder(val original: BookmarkFolder, epoch: Long) : LibraryClipboard(1, true, epoch)
 
     /** Root is the top level for folders. Root pastes of shortcuts go into 未归档. */
-    internal fun allowedIn(home: HomeUiState, destination: FolderRoute? = home.activeFolder): Boolean {
+    internal fun allowedIn(home: HomeUiState): Boolean {
         if (home.page != HomePage.FOLDERS || !home.canNavigate) return false
-        if (destination?.existsIn(home.folders) == false) return false
-        val target = destination?.id
+        val target = home.activeFolder?.id
         return when (this) {
             is Folder -> {
-                if (destination != null && target == null) return false
+                if (home.inFolder && target == null) return false
                 original.parentId != target && original.id != target &&
                     target !in LibraryFolders.descendantIds(home.folders, original.id) &&
                     home.folders.none { it.parentId == target && LibraryFolders.key(it.name) == LibraryFolders.key(original.name) }
@@ -76,7 +75,7 @@ data class ShortcutActions(
     val editEntry: (BookmarkItem, String) -> Unit = { _, _ -> },
     val stage: (Set<String>, Boolean) -> Unit = { _, _ -> },
     val cutFolder: (String) -> Unit = {},
-    val paste: (FolderRoute?) -> Unit = {},
+    val paste: () -> Unit = {},
     val cancel: () -> Unit = {},
     val remove: (Set<String>) -> Unit = {},
     val duplicate: (String) -> Unit = {},
