@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -155,8 +156,10 @@ fun WebShortcutsApp(
         !state.transferBusy && !state.selectionMode && state.reorder == null && !state.importingLocal &&
         !state.folderSaving && !state.tagSaving
 
+    // Lazy rows can retain their click handler across a temporary save or drag lock.
+    val canNavigateNow by rememberUpdatedState(navigationEnabled)
     fun navigate(action: () -> Unit) {
-        if (!navigationEnabled) return
+        if (!canNavigateNow) return
         focusManager.clearFocus()
         keyboard?.hide()
         action()

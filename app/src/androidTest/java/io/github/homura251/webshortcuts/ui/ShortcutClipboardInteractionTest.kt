@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -17,6 +18,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.homura251.webshortcuts.MainActivity
 import io.github.homura251.webshortcuts.MainViewModel
+import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.WebShortcutsApplication
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkRepository
@@ -75,8 +77,15 @@ class ShortcutClipboardInteractionTest {
             }
             compose.onNodeWithTag("library_context_menu").assertDoesNotExist()
             paste.assertIsDisplayed().assertIsNotEnabled()
+            // The previous paste's undo surface is still animating above the grid.
+            val undo = context.getString(R.string.touch_undo)
+            compose.waitUntil(20_000) {
+                compose.onAllNodesWithText(undo).fetchSemanticsNodes().isEmpty()
+            }
             collection.performScrollToKey(childFolderKey(child.id))
-            compose.onNodeWithTag("folder_open_${child.id}").performScrollTo()
+            compose.waitForIdle()
+            compose.runOnIdle { check(vm.state.value.canNavigate) }
+            compose.onNodeWithTag("folder_open_${child.id}")
                 .assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
             compose.waitUntil(10_000) { vm.state.value.activeFolder?.id == child.id }
             paste.assertIsDisplayed().assertIsEnabled()
