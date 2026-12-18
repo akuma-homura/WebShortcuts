@@ -8,6 +8,7 @@ debug_id="$release_id.debug"
 collect_screenshots() {
     mkdir -p device-screenshots
     adb pull "/sdcard/Android/data/$debug_id/files/screenshots/." device-screenshots/ || true
+    adb logcat -d -v threadtime 'BookmarkWindow:D' '*:S' > device-screenshots/bookmark-windows.log || true
     adb shell am clear-debug-app || true
     adb shell rm -f /data/local/tmp/chrome-command-line || true
 }
@@ -43,6 +44,7 @@ adb shell am force-stop com.android.chrome
 adb shell getprop ro.build.version.release
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
 adb shell dumpsys package com.android.chrome | grep 'versionName='
+adb shell setprop log.tag.BookmarkWindow DEBUG
 
 # UTP otherwise uninstalls the app (and its external files) before the EXIT trap can pull them.
 ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \

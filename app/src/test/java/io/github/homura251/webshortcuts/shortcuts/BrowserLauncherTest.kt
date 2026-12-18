@@ -111,6 +111,7 @@ class BrowserLauncherTest {
         val original = BookmarkWindows.intent(application, first.id)
         assertEquals(original.data, BookmarkWindows.intent(application, first.copy(url = "https://changed.example/").id).data)
         assertNotEquals(original.data, BookmarkWindows.intent(application, second.id).data)
+        assertTrue(original.flags and Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS != 0)
         assertNull(original.data?.host?.takeIf { it == "example.com" })
         assertEquals(first.id, original.getStringExtra(ShortcutIntents.EXTRA_BOOKMARK_ID))
     }

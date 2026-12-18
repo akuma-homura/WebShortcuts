@@ -25,5 +25,6 @@ object BookmarkWindows {
             .setAction(ShortcutIntents.ACTION_OPEN_BOOKMARK)
             .setData(Uri.Builder().scheme("webshortcuts").authority("bookmark").appendPath(id).build())
             .putExtra(ShortcutIntents.EXTRA_BOOKMARK_ID, id)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS)
 }
