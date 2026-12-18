@@ -12,13 +12,16 @@ class SortPreferences(context: Context) {
         bookmarkDirection = read("bookmark_direction", SortDirection.DESCENDING),
         tags = read("tags", TagSortField.NAME),
         tagDirection = read("tag_direction", SortDirection.ASCENDING),
+        folders = read("folders", FolderSortField.NAME),
+        folderDirection = read("folder_direction", SortDirection.ASCENDING),
     ))
     val state = mutableState.asStateFlow()
 
     fun update(value: LibrarySortPreferences) {
         preferences.edit().putString("bookmarks", value.bookmarks.name)
             .putString("bookmark_direction", value.bookmarkDirection.name)
-            .putString("tags", value.tags.name).putString("tag_direction", value.tagDirection.name).apply()
+            .putString("tags", value.tags.name).putString("tag_direction", value.tagDirection.name)
+            .putString("folders", value.folders.name).putString("folder_direction", value.folderDirection.name).apply()
         mutableState.value = value
     }
 

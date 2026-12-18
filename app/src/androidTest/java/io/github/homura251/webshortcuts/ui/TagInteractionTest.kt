@@ -53,7 +53,7 @@ class TagInteractionTest {
         assertEquals(0, opens.get())
     }
 
-    @Test fun longPressEntersSelectionAndClickingATagThenSelectsTheBookmark() {
+    @Test fun cardMenuEntersSelectionAndClickingATagThenSelectsTheBookmark() {
         val opens = AtomicInteger()
         val selections = AtomicInteger()
         var selecting by mutableStateOf(false)
@@ -62,11 +62,12 @@ class TagInteractionTest {
             WebShortcutsTheme(dynamicColor = false) {
                 BookmarkCard(item, IconResolver(context, IconStore(context), IconProcessor()), false, null,
                     { opens.incrementAndGet() }, {}, {}, {}, {}, {}, tags = listOf(tag),
-                    onLongClick = { selecting = true; selections.incrementAndGet() },
-                    selectionMode = selecting, onSelect = { selections.incrementAndGet() })
+                    selectionMode = selecting,
+                    onSelect = { selecting = true; selections.incrementAndGet() })
             }
         }
-        compose.onNodeWithTag("bookmark_card_one").performTouchInput { longClick() }
+        compose.onNodeWithTag("bookmark_menu_one").performClick()
+        compose.onNodeWithTag("select_bookmark_one").performClick()
         assertTrue(selecting)
         compose.onNodeWithTag("card_tag_work").performClick()
         assertEquals(2, selections.get())

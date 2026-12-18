@@ -1,7 +1,12 @@
 package io.github.homura251.webshortcuts.transfer
 
+import io.github.homura251.webshortcuts.data.BookmarkCodec
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryFolders
+import io.github.homura251.webshortcuts.data.LibraryTags
 import io.github.homura251.webshortcuts.ui.theme.AppearancePreferences
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -54,9 +59,22 @@ data class ImportPreview(
     val tagUpdatedCount: Int = 0,
     val localTagCount: Int = 0,
     val mergedTagCount: Int = 0,
+    val folderCount: Int = 0,
+    val localFolderCount: Int = 0,
+    val newFolderCount: Int = 0,
+    val mergedFolderCount: Int = 0,
+    val groupNames: List<String> = emptyList(),
+    val replacementGroupNames: List<String> = groupNames,
+    val availableFolders: List<BookmarkFolder> = emptyList(),
+    val sourceDuplicates: Int = 0,
+    val mergeTooLarge: Boolean = false,
+    val replaceTooLarge: Boolean = false,
 ) {
-    val canMerge get() = localCount + newCount <= 2000 && mergedTagCount <= 2000 && (format == TransferFormat.BACKUP_ZIP || itemCount > 0 || duplicateCount > 0)
-    val canReplace get() = format == TransferFormat.BACKUP_ZIP || itemCount > 0
+    val canMerge get() = !mergeTooLarge && localCount + newCount <= BookmarkCodec.MAX_BOOKMARKS &&
+        mergedTagCount <= LibraryTags.MAX_TAGS && mergedFolderCount <= LibraryFolders.MAX_FOLDERS &&
+        (format == TransferFormat.BACKUP_ZIP || itemCount > 0)
+    val canReplace get() = !replaceTooLarge && tagCount <= LibraryTags.MAX_TAGS &&
+        folderCount <= LibraryFolders.MAX_FOLDERS && (format == TransferFormat.BACKUP_ZIP || itemCount > 0)
 }
 
 data class ExportPreview(
@@ -76,6 +94,7 @@ data class ImportResult(
     val warnings: List<String> = emptyList(),
     val addedTags: Int = 0,
     val tagUpdatedBookmarks: Int = 0,
+    val addedFolders: Int = 0,
 )
 
 internal data class ParsedImport(
@@ -86,6 +105,7 @@ internal data class ParsedImport(
     val exportedAt: Long? = null,
     val warnings: List<String> = emptyList(),
     val tags: List<BookmarkTag> = emptyList(),
+    val folders: List<BookmarkFolder> = emptyList(),
 )
 
 internal data class PreparedImport(
@@ -96,7 +116,7 @@ internal data class PreparedImport(
 )
 
 enum class TransferPhase {
-    IDLE, PICK_IMPORT, READING, PREVIEW, PREPARING_EXPORT, EXPORT_READY, PICK_EXPORT,
+    IDLE, PICK_IMPORT, READING, PREVIEW, GROUPING, PREPARING_EXPORT, EXPORT_READY, PICK_EXPORT,
     WRITING, COMMITTING, RESULT, ERROR,
 }
 
@@ -107,10 +127,12 @@ data class TransferUiState(
     val export: ExportPreview? = null,
     val mode: ImportMode = ImportMode.MERGE,
     val restoreAppearance: Boolean = false,
+    val autoGroup: Boolean = true,
+    val destinationFolder: FolderDestination? = null,
     val progress: TransferProgress = TransferProgress(""),
     val message: String? = null,
     val warnings: List<String> = emptyList(),
 ) {
-    val working get() = phase in setOf(TransferPhase.READING, TransferPhase.PREPARING_EXPORT, TransferPhase.WRITING, TransferPhase.COMMITTING)
+    val working get() = phase in setOf(TransferPhase.READING, TransferPhase.GROUPING, TransferPhase.PREPARING_EXPORT, TransferPhase.WRITING, TransferPhase.COMMITTING)
     val canDismiss get() = phase != TransferPhase.COMMITTING
 }

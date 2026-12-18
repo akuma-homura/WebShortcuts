@@ -7,6 +7,7 @@ import io.github.homura251.webshortcuts.data.BookmarkCodec
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.nextImageVersion
 import io.github.homura251.webshortcuts.data.BookmarkRepository
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.icons.IconPolicy
 import io.github.homura251.webshortcuts.icons.IconStore
@@ -47,7 +48,9 @@ class TransferManager(
     private val pages = LocalPageStore(this.context)
     private val imports = ConcurrentHashMap<String, PreparedImport>()
 
-    suspend fun prepareImport(uri: Uri, token: String, progress: (TransferProgress) -> Unit): ImportPreview = withContext(Dispatchers.IO) {
+    suspend fun prepareImport(uri: Uri, token: String, autoGroup: Boolean = true,
+                              destinationFolder: FolderDestination? = null,
+                              progress: (TransferProgress) -> Unit): ImportPreview = withContext(Dispatchers.IO) {
         val directory = session(token)
         val jobContext = coroutineContext
         progress(TransferProgress("正在读取文件…"))
@@ -56,14 +59,21 @@ class TransferManager(
         val prepared = parseImport(token, progress)
         File(directory, "ready.json").writeText(JSONObject().put("kind", "import").toString())
         imports[token] = prepared
-        preview(prepared)
+        preview(prepared, autoGroup, destinationFolder)
     }
 
-    suspend fun restoreImport(token: String, progress: (TransferProgress) -> Unit): ImportPreview = withContext(Dispatchers.IO) {
+    suspend fun restoreImport(token: String, autoGroup: Boolean = true,
+                              destinationFolder: FolderDestination? = null,
+                              progress: (TransferProgress) -> Unit): ImportPreview = withContext(Dispatchers.IO) {
         require(readDescriptor(token).getString("kind") == "import") { "导入缓存已过期，请重新选择文件" }
         val prepared = parseImport(token, progress)
         imports[token] = prepared
-        preview(prepared)
+        preview(prepared, autoGroup, destinationFolder)
+    }
+
+    suspend fun previewImport(token: String, autoGroup: Boolean, destinationFolder: FolderDestination? = null): ImportPreview = withContext(Dispatchers.IO) {
+        val prepared = imports[token] ?: error("导入预览已过期，请重新选择文件")
+        preview(prepared, autoGroup, destinationFolder)
     }
 
     private suspend fun parseImport(token: String, progress: (TransferProgress) -> Unit): PreparedImport {
@@ -94,19 +104,30 @@ class TransferManager(
         return PreparedImport(token, TransferFormat.BACKUP_ZIP, parsed, assets)
     }
 
-    private suspend fun preview(prepared: PreparedImport): ImportPreview = mutationMutex.withLock {
+    private suspend fun preview(prepared: PreparedImport, autoGroup: Boolean, destinationFolder: FolderDestination?): ImportPreview = mutationMutex.withLock {
         val current = repository.librarySnapshot()
-        val merged = TagImport.merge(current, prepared.parsed, prepared.format)
-        val duplicateCount = prepared.parsed.items.size - merged.incoming.size
-        ImportPreview(prepared.format, prepared.parsed.items.size, merged.incoming.size,
-            duplicateCount + prepared.parsed.duplicateCount, prepared.parsed.invalidCount, current.bookmarks.size,
-            prepared.parsed.appearance != null, prepared.parsed.exportedAt, prepared.parsed.warnings,
-            tagCount = prepared.parsed.tags.size, newTagCount = merged.addedTags,
-            tagUpdatedCount = merged.updatedBookmarks, localTagCount = current.tags.size, mergedTagCount = merged.library.tags.size)
+        val parsed = prepared.parsed
+        val html = prepared.format == TransferFormat.BOOKMARKS_HTML
+        val merged = prepared.plan(current, ImportMode.MERGE, autoGroup, destinationFolder)
+        val replacement = prepared.plan(current, ImportMode.REPLACE, autoGroup, destinationFolder)
+        val duplicateCount = parsed.items.size - merged.incoming.size
+        ImportPreview(prepared.format, parsed.items.size, merged.incoming.size,
+            duplicateCount + parsed.duplicateCount, parsed.invalidCount, current.bookmarks.size,
+            parsed.appearance != null, parsed.exportedAt, parsed.warnings,
+            tagCount = parsed.tags.size, newTagCount = merged.tags.size - current.tags.size,
+            tagUpdatedCount = merged.updatedBookmarks, localTagCount = current.tags.size, mergedTagCount = merged.tags.size,
+            folderCount = replacement.folders.size, localFolderCount = current.folders.size,
+            newFolderCount = merged.folders.size - current.folders.size, mergedFolderCount = merged.folders.size,
+            groupNames = if (html) merged.previewNames() else emptyList(),
+            replacementGroupNames = if (html) replacement.previewNames() else emptyList(),
+            availableFolders = if (html) current.folders else emptyList(),
+            sourceDuplicates = parsed.duplicateCount,
+            mergeTooLarge = merged.exceedsSizeLimit(), replaceTooLarge = replacement.exceedsSizeLimit())
     }
 
     /** Only the bounded local commit is noncancellable; disk state is all-old or all-new. */
-    suspend fun commitImport(token: String, mode: ImportMode, restoreAppearance: Boolean,
+    suspend fun commitImport(token: String, mode: ImportMode, restoreAppearance: Boolean, autoGroup: Boolean = true,
+                             destinationFolder: FolderDestination? = null,
                              progress: (TransferProgress) -> Unit): ImportResult {
         val prepared = imports[token] ?: error("导入预览已过期，请重新选择文件")
         require(mode != ImportMode.REPLACE || prepared.format == TransferFormat.BACKUP_ZIP || prepared.parsed.items.isNotEmpty()) {
@@ -117,20 +138,20 @@ class TransferManager(
             mutationMutex.withLock {
                 val beforeLibrary = repository.librarySnapshot()
                 val before = beforeLibrary.bookmarks
-                val merged = TagImport.merge(beforeLibrary, prepared.parsed, prepared.format)
-                val incoming = if (mode == ImportMode.REPLACE) prepared.parsed.items else merged.incoming
-                val retained = if (mode == ImportMode.MERGE) merged.retained else emptyList()
-                val tags = if (mode == ImportMode.REPLACE) prepared.parsed.tags else merged.library.tags
-                val duplicates = prepared.parsed.duplicateCount + if (mode == ImportMode.MERGE)
-                    prepared.parsed.items.size - incoming.size - merged.updatedBookmarks else 0
+                val parsed = prepared.parsed
+                val plan = prepared.plan(beforeLibrary, mode, autoGroup, destinationFolder)
+                val incoming = plan.incoming
+                val retained = plan.retained
+                val restoringBackup = mode == ImportMode.REPLACE && prepared.format == TransferFormat.BACKUP_ZIP
+                val duplicates = parsed.duplicateCount + parsed.items.size - incoming.size - plan.updatedBookmarks
                 val oldVersions = before.associate { it.id to it.imageVersion }
                 val versioned = incoming.map { item ->
                     item.copy(imageVersion = nextImageVersion(maxOf(item.imageVersion, oldVersions[item.id] ?: 0)))
                 }
-                val tentative = LibrarySnapshot(versioned + retained, tags)
-                require(BookmarkCodec.encode(tentative).toByteArray(Charsets.UTF_8).size <= BookmarkCodec.MAX_JSON_BYTES) { "导入后收藏数据超过 4 MiB" }
+                val tentative = LibrarySnapshot(versioned + retained, plan.tags, plan.folders)
+                require(!plan.exceedsTagBudget() && BookmarkCodec.encode(tentative).toByteArray(Charsets.UTF_8).size <= BookmarkCodec.MAX_JSON_BYTES) { "导入后收藏数据超过 4 MiB" }
                 var committed = false
-                val warnings = prepared.parsed.warnings.toMutableList()
+                val warnings = parsed.warnings.toMutableList()
                 val restoredPages = mutableSetOf<String>()
                 try {
                     val needed = BackupArchive.references(versioned)
@@ -147,23 +168,24 @@ class TransferManager(
                         customOriginalPath = item.customOriginalPath?.let(restored::getValue),
                         localFileName = item.localFileName?.let { restored.getValue("pages/$it") }) }
                     val after = imported + retained
-                    val afterLibrary = LibrarySnapshot(after, tags)
+                    val afterLibrary = LibrarySnapshot(after, plan.tags, plan.folders)
                     progress(TransferProgress("正在保存收藏…"))
                     // Existing duplicates do not get re-saved or a new version during merge.
                     if (afterLibrary != beforeLibrary) repository.replaceAll(afterLibrary)
                     committed = true
-                    if (restoreAppearance && prepared.parsed.appearance != null) {
+                    if (restoreAppearance && parsed.appearance != null) {
                         try {
-                            if (!preferences.restore(prepared.parsed.appearance)) warnings += "收藏已导入，外观设置未能保存，请手动调整"
+                            if (!preferences.restore(parsed.appearance)) warnings += "收藏已导入，外观设置未能保存，请手动调整"
                         } catch (_: Exception) { warnings += "收藏已导入，外观设置恢复失败，请手动调整" }
                     }
                     progress(TransferProgress("正在更新已有桌面入口…"))
                     try {
                         if (!shortcuts.reconcileAfterImport(before, after)) warnings += "收藏已导入，部分桌面入口更新待重试"
                     } catch (_: Exception) { warnings += "收藏已导入，桌面入口更新待重试" }
-                    ImportResult(imported.size, duplicates, prepared.parsed.invalidCount, mode == ImportMode.REPLACE, warnings,
-                        addedTags = if (mode == ImportMode.REPLACE) tags.size else merged.addedTags,
-                        tagUpdatedBookmarks = if (mode == ImportMode.MERGE) merged.updatedBookmarks else 0)
+                    ImportResult(imported.size, duplicates, parsed.invalidCount, mode == ImportMode.REPLACE, warnings,
+                        addedTags = plan.tags.size - if (restoringBackup) 0 else beforeLibrary.tags.size,
+                        tagUpdatedBookmarks = plan.updatedBookmarks,
+                        addedFolders = plan.folders.size - if (restoringBackup) 0 else beforeLibrary.folders.size)
                 } finally {
                     // On failure only unreferenced new files are removed; committed old files remain.
                     try { icons.cleanup(repository.snapshot()) } catch (_: Exception) {
@@ -194,7 +216,7 @@ class TransferManager(
             val output = File(directory, "export.${format.extension}")
             var missing = 0
             val skippedLocal = if (format == TransferFormat.BOOKMARKS_HTML) items.count(BookmarkItem::isLocal) else 0
-            if (format == TransferFormat.BOOKMARKS_HTML) output.writeBytes(BookmarkHtmlCodec.encode(items))
+            if (format == TransferFormat.BOOKMARKS_HTML) output.writeBytes(BookmarkHtmlCodec.encode(items, library.folders))
             else {
                 val assets = linkedMapOf<String, File>()
                 val paths = BackupArchive.references(items)
@@ -220,7 +242,7 @@ class TransferManager(
                     customImagePath = it.customImagePath?.takeIf(assets::containsKey),
                     customOriginalPath = it.customOriginalPath?.takeIf(assets::containsKey)) }
                 val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags) { jobContext.ensureActive() }
+                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags, library.folders) { jobContext.ensureActive() }
             }
             val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
             val filename = "WebShortcuts-${if (format == TransferFormat.BACKUP_ZIP) "backup" else "bookmarks"}-$timestamp.${format.extension}"

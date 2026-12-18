@@ -17,22 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -66,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.IconSourceMode
@@ -96,7 +81,7 @@ internal fun EmptyBookmarks(onAdd: () -> Unit, onImportLocal: () -> Unit = {}) {
         modifier = Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ExpressiveHeroEmblem(icon = Icons.Default.BookmarkBorder, compact = compact)
+        ExpressiveHeroEmblem(icon = AppSymbols.BookmarkBorder, compact = compact)
         Text(
             stringResource(R.string.empty_title),
             style = MaterialTheme.typography.headlineSmall,
@@ -116,28 +101,28 @@ internal fun EmptyBookmarks(onAdd: () -> Unit, onImportLocal: () -> Unit = {}) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ExpressiveButton(onClick = onAdd) {
-                Icon(Icons.Default.Add, contentDescription = null)
+                Icon(AppSymbols.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.add_first_site))
             }
             ExpressiveTonalButton(onClick = onImportLocal, modifier = Modifier.testTag("empty_import_local")) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null)
+                Icon(AppSymbols.FolderOpen, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.import_local_page))
             }
         }
         ExpressiveStatusPill(
             text = stringResource(R.string.local_only),
-            icon = Icons.Default.Lock,
+            icon = AppSymbols.Lock,
             emphasis = TonalEmphasis.SECONDARY,
             modifier = Modifier.padding(top = 12.dp),
         )
         ConnectedGroup(
             modifier = Modifier.padding(top = 20.dp).widthIn(max = 440.dp),
         ) {
-            ConnectedCustomItem(index = 0, count = 3, title = stringResource(R.string.empty_step_one), icon = Icons.Default.Link)
-            ConnectedCustomItem(index = 1, count = 3, title = stringResource(R.string.empty_step_two), icon = Icons.Default.Image)
-            ConnectedCustomItem(index = 2, count = 3, title = stringResource(R.string.empty_step_three), icon = Icons.Default.PushPin)
+            ConnectedCustomItem(index = 0, count = 3, title = stringResource(R.string.empty_step_one), icon = AppSymbols.Link)
+            ConnectedCustomItem(index = 1, count = 3, title = stringResource(R.string.empty_step_two), icon = AppSymbols.Image)
+            ConnectedCustomItem(index = 2, count = 3, title = stringResource(R.string.empty_step_three), icon = AppSymbols.PushPin)
         }
         Text(
             stringResource(R.string.empty_local_action_hint),
@@ -167,12 +152,16 @@ internal fun BookmarkCard(
     selectedTags: Set<String> = emptySet(),
     onTagClick: (String) -> Unit = {},
     onEditTags: () -> Unit = {},
-    onLongClick: () -> Unit = {},
+    onDropTag: (String, String) -> Unit = { _, _ -> },
+    onLongClick: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     selected: Boolean = false,
     onSelect: () -> Unit = {},
     interactionBlocked: Boolean = false,
     browserName: String? = null,
+    modifier: Modifier = Modifier,
+    dragging: Boolean = false,
+    dragState: BookmarkDragState? = null,
 ) {
     val bitmap by rememberBookmarkIcon(bookmark, iconResolver)
     val accent by rememberIconAccent(bitmap)
@@ -182,10 +171,12 @@ internal fun BookmarkCard(
     val hasContextualStatus = bookmark.isLocal || explicitBrowser || refreshing || refreshMessage != null
 
     val actions: @Composable () -> Unit = {
-        if (selectionMode) {
-            Checkbox(selected, onCheckedChange = { if (!interactionBlocked) onSelect() }, enabled = !interactionBlocked)
-        } else {
-            BookmarkActions(bookmark, refreshing, onOpen, onPin, onEdit, onRefresh, onUpdateShortcut, onDelete, onEditTags, !interactionBlocked)
+        Box(Modifier.excludeFromBookmarkDrag(dragState, "${bookmark.id}:actions")) {
+            if (selectionMode) {
+                Checkbox(selected, onCheckedChange = { if (!interactionBlocked) onSelect() }, enabled = !interactionBlocked)
+            } else {
+                BookmarkActions(bookmark, refreshing, onOpen, onPin, onEdit, onRefresh, onUpdateShortcut, onDelete, onEditTags, onSelect, !interactionBlocked)
+            }
         }
     }
 
@@ -221,13 +212,13 @@ internal fun BookmarkCard(
                     if (bookmark.isLocal) {
                         ExpressiveStatusPill(
                             text = stringResource(R.string.source_offline_badge),
-                            icon = Icons.Default.FolderOpen,
+                            icon = AppSymbols.FolderOpen,
                             emphasis = TonalEmphasis.TERTIARY,
                         )
                     } else if (explicitBrowser) {
                         ExpressiveStatusPill(
                             text = browserName.orEmpty(),
-                            icon = Icons.Default.Language,
+                            icon = AppSymbols.Language,
                             emphasis = TonalEmphasis.PRIMARY,
                         )
                     }
@@ -250,13 +241,14 @@ internal fun BookmarkCard(
 
     InteractiveTonalCard(
         onClick = { if (selectionMode) onSelect() else onOpen() },
-        modifier = Modifier.fillMaxWidth().testTag("bookmark_card_${bookmark.id}"),
+        modifier = modifier.fillMaxWidth().testTag("bookmark_card_${bookmark.id}"),
         selected = selected,
+        dragging = dragging,
         enabled = !interactionBlocked,
         compact = compact,
         accentTint = accent,
         onLongClick = onLongClick,
-        onLongClickLabel = stringResource(R.string.select_bookmark),
+        onLongClickLabel = if (onLongClick != null) stringResource(R.string.select_bookmark) else null,
     ) {
         if (compact) {
             Column(
@@ -278,14 +270,19 @@ internal fun BookmarkCard(
             }
         }
         if (tags.isNotEmpty()) {
-            BookmarkTagRow(
-                tags = tags,
-                selected = selectedTags,
-                onClick = { if (selectionMode) onSelect() else onTagClick(it) },
-                enabled = !interactionBlocked,
-                onMoreClick = onSelect.takeIf { selectionMode },
-                onCardSurface = true,
-            )
+            Box {
+                BookmarkTagRow(
+                    hostId = bookmark.id,
+                    tags = tags,
+                    selected = selectedTags,
+                    onClick = { if (selectionMode) onSelect() else onTagClick(it) },
+                    enabled = !interactionBlocked,
+                    onMoreClick = onSelect.takeIf { selectionMode },
+                    onCardSurface = true,
+                    dragState = dragState,
+                    onDropTag = onDropTag,
+                )
+            }
         }
     }
 }
@@ -301,12 +298,13 @@ private fun BookmarkActions(
     onUpdateShortcut: () -> Unit,
     onDelete: () -> Unit,
     onEditTags: () -> Unit,
+    onSelect: () -> Unit,
     enabled: Boolean,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        ExpressiveIconButton(onClick = { expanded = true }, enabled = enabled) {
-            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.site_options, bookmark.title))
+        ExpressiveIconButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.testTag("bookmark_menu_${bookmark.id}")) {
+            Icon(AppSymbols.MoreVert, contentDescription = stringResource(R.string.site_options, bookmark.title))
         }
         DropdownMenu(
             expanded = expanded,
@@ -314,19 +312,25 @@ private fun BookmarkActions(
             shape = MaterialTheme.shapes.large,
             containerColor = AppTheme.surfaces.elevated,
         ) {
-            BookmarkMenuItem(R.string.open_website, Icons.AutoMirrored.Filled.OpenInNew) { expanded = false; onOpen() }
-            BookmarkMenuItem(R.string.pin_shortcut, Icons.Default.PushPin) { expanded = false; onPin() }
+            BookmarkMenuItem(R.string.open_website, AppSymbols.OpenInNew) { expanded = false; onOpen() }
+            BookmarkMenuItem(R.string.pin_shortcut, AppSymbols.PushPin) { expanded = false; onPin() }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            BookmarkMenuItem(R.string.edit_bookmark, Icons.Default.Edit) { expanded = false; onEdit() }
-            BookmarkMenuItem(R.string.bookmark_tags, Icons.AutoMirrored.Filled.Label) { expanded = false; onEditTags() }
+            BookmarkMenuItem(R.string.edit_bookmark, AppSymbols.Edit) { expanded = false; onEdit() }
+            BookmarkMenuItem(R.string.bookmark_tags, AppSymbols.Label) { expanded = false; onEditTags() }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.select_bookmark)) },
+                leadingIcon = { Icon(AppSymbols.CheckBox, contentDescription = null) },
+                onClick = { expanded = false; onSelect() },
+                modifier = Modifier.testTag("select_bookmark_${bookmark.id}"),
+            )
             if (!bookmark.isLocal && bookmark.selectedIconSource == IconSourceMode.AUTO) {
-                BookmarkMenuItem(R.string.refresh_icon, Icons.Default.Refresh, enabled = !refreshing) { expanded = false; onRefresh() }
+                BookmarkMenuItem(R.string.refresh_icon, AppSymbols.Refresh, enabled = !refreshing) { expanded = false; onRefresh() }
             }
-            BookmarkMenuItem(R.string.update_shortcut, Icons.Default.Sync) { expanded = false; onUpdateShortcut() }
+            BookmarkMenuItem(R.string.update_shortcut, AppSymbols.Sync) { expanded = false; onUpdateShortcut() }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.delete_bookmark), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(AppSymbols.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                 onClick = { expanded = false; onDelete() },
             )
         }

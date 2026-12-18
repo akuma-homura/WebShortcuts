@@ -40,19 +40,28 @@ class BookmarkRepository(context: Context) {
         mutex.withLock { readFromDisk() }
     }
 
-    suspend fun save(item: BookmarkItem, changes: TagChanges? = null) = withContext(Dispatchers.IO) {
+    /** Resolve pending labels and a pending location inside the same atomic library write. */
+    suspend fun save(
+        item: BookmarkItem,
+        changes: TagChanges? = null,
+        newFolder: FolderDestination.New? = null,
+    ): BookmarkItem = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureAvailable()
-            val (tags, added) = LibraryTags.resolve(mutableLibrary.value.tags, changes ?: TagChanges())
+            val old = mutableLibrary.value
+            val (tags, added) = LibraryTags.resolve(old.tags, changes ?: TagChanges())
+            val created = newFolder?.let { BookmarkFolder(name = LibraryFolders.name(it.name), parentId = it.parentId) }
             val normalized = item.copy(title = item.title.trim(), url = normalizedUrl(item),
+                folderId = created?.id ?: item.folderId,
                 tagIds = if (changes == null) item.tagIds else (item.tagIds - changes.removeIds) + added)
             BookmarkCodec.validate(normalized)
-            val old = mutableLibrary.value.bookmarks
-            val index = old.indexOfFirst { it.id == normalized.id }
-            val updated = old.toMutableList().apply {
+            val index = old.bookmarks.indexOfFirst { it.id == normalized.id }
+            val updated = old.bookmarks.toMutableList().apply {
                 if (index < 0) add(0, normalized) else set(index, normalized)
             }
-            writeToDisk(LibrarySnapshot(updated, tags))
+            val folders = if (created == null) old.folders else old.folders + created
+            writeToDisk(old.copy(bookmarks = updated, tags = tags, folders = folders))
+            normalized
         }
     }
 
@@ -137,20 +146,154 @@ class BookmarkRepository(context: Context) {
     suspend fun applyTags(ids: Set<String>, changes: TagChanges): Int = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureAvailable()
-            val old = mutableLibrary.value
-            check(ids.isNotEmpty() && old.bookmarks.any { it.id in ids }) { "所选收藏已被删除" }
-            val (tags, added) = LibraryTags.resolve(old.tags, changes)
-            var changed = 0
-            val items = old.bookmarks.map { item ->
-                val next = if (item.id in ids) (item.tagIds - changes.removeIds) + added else item.tagIds
-                if (next == item.tagIds) item else {
-                    changed++
-                    item.copy(tagIds = next, updatedAt = System.currentTimeMillis())
-                }
+            applyTagsLocked(ids, changes)
+        }
+    }
+
+    suspend fun addTagWithUndo(bookmarkId: String, tagId: String): LibraryUndo? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val item = mutableLibrary.value.bookmarks.firstOrNull { it.id == bookmarkId } ?: error("收藏已被删除")
+            val now = System.currentTimeMillis()
+            val changed = applyTagsLocked(setOf(bookmarkId), TagChanges(addIds = setOf(tagId)), now)
+            if (changed == 0) return@withLock null
+            LibraryUndo.AddTag(item, tagId, now)
+        }
+    }
+
+    private fun applyTagsLocked(ids: Set<String>, changes: TagChanges, now: Long = System.currentTimeMillis()): Int {
+        val old = mutableLibrary.value
+        old.checkSelection(ids)
+        val (tags, added) = LibraryTags.resolve(old.tags, changes)
+        var changed = 0
+        val items = old.bookmarks.map { item ->
+            val next = if (item.id in ids) (item.tagIds - changes.removeIds) + added else item.tagIds
+            if (next == item.tagIds) item else {
+                changed++
+                item.copy(tagIds = next, updatedAt = now)
             }
-            val updated = LibrarySnapshot(items, tags)
+        }
+        val updated = old.copy(bookmarks = items, tags = tags)
+        if (updated != old) writeToDisk(updated)
+        return changed
+    }
+
+    suspend fun createFolder(rawName: String, parentId: String? = null): BookmarkFolder = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val old = mutableLibrary.value
+            val folder = BookmarkFolder(name = LibraryFolders.name(rawName), parentId = parentId)
+            // The codec validates the entire tree, including parent, sibling names and capacity.
+            writeToDisk(old.copy(folders = old.folders + folder))
+            folder
+        }
+    }
+
+    suspend fun renameFolder(id: String, rawName: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val old = mutableLibrary.value
+            check(old.folders.any { it.id == id }) { "文件夹已被删除" }
+            val name = LibraryFolders.name(rawName)
+            val updated = old.copy(folders = old.folders.map { if (it.id == id) it.copy(name = name) else it })
             if (updated != old) writeToDisk(updated)
-            changed
+        }
+    }
+
+    /** Move a folder without changing its identity or contents; cycles and duplicate siblings are rejected. */
+    suspend fun moveFolder(id: String, parentId: String?): LibraryUndo? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val old = mutableLibrary.value
+            val folder = old.folders.firstOrNull { it.id == id } ?: error("文件夹已被删除")
+            if (folder.parentId == parentId) return@withLock null
+            check(parentId == null || old.folders.any { it.id == parentId }) { "目标文件夹已被删除" }
+            val descendants = LibraryFolders.descendantIds(old.folders, id)
+            require(parentId != id && parentId !in descendants) { "不能将文件夹移动到自身或其子文件夹" }
+            require(old.folders.none {
+                it.id != id && it.parentId == parentId && LibraryFolders.key(it.name) == LibraryFolders.key(folder.name)
+            }) { "目标位置已存在同名文件夹" }
+            val updated = old.copy(folders = old.folders.map {
+                if (it.id == id) it.copy(parentId = parentId) else it
+            })
+            writeToDisk(updated)
+            LibraryUndo.MoveFolder(id, folder.parentId, parentId)
+        }
+    }
+
+    /** Remove the directory tree in one commit, retaining all bookmarks and independent tag links. */
+    suspend fun deleteFolder(id: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val old = mutableLibrary.value
+            if (old.folders.none { it.id == id }) return@withLock
+            val removed = LibraryFolders.descendantIds(old.folders, id) + id
+            val now = System.currentTimeMillis()
+            writeToDisk(old.copy(
+                folders = old.folders.filterNot { it.id in removed },
+                bookmarks = old.bookmarks.map {
+                    if (it.folderId in removed) it.copy(folderId = null, updatedAt = now) else it
+                },
+            ))
+        }
+    }
+
+    suspend fun moveBookmarks(ids: Set<String>, folderId: String?): Int =
+        moveBookmarksWithUndo(ids, folderId)?.count ?: 0
+
+    suspend fun moveBookmarksWithUndo(ids: Set<String>, folderId: String?): LibraryUndo? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            check(folderId == null || mutableLibrary.value.folders.any { it.id == folderId }) { "目标文件夹已被删除" }
+            moveBookmarksLocked(ids, folderId)
+        }
+    }
+
+    suspend fun createFolderAndMoveBookmarks(
+        name: String, parentId: String?, bookmarkIds: Set<String>,
+    ): LibraryUndo = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val folder = BookmarkFolder(name = LibraryFolders.name(name), parentId = parentId)
+            checkNotNull(moveBookmarksLocked(bookmarkIds, folder.id, folder))
+        }
+    }
+
+    private fun LibrarySnapshot.checkSelection(ids: Set<String>) {
+        check(ids.isNotEmpty() && bookmarks.count { it.id in ids } == ids.size) { "所选收藏已被删除，请重新选择" }
+    }
+
+    private fun moveBookmarksLocked(
+        ids: Set<String>, folderId: String?, created: BookmarkFolder? = null,
+    ): LibraryUndo? {
+        val old = mutableLibrary.value
+        old.checkSelection(ids)
+        val previous = mutableMapOf<String, LibraryUndo.PreviousLocation>()
+        val now = System.currentTimeMillis()
+        val items = old.bookmarks.map { item ->
+            if (item.id !in ids || item.folderId == folderId) item else {
+                previous[item.id] = LibraryUndo.PreviousLocation(item.folderId, item.updatedAt)
+                item.copy(folderId = folderId, updatedAt = now)
+            }
+        }
+        if (previous.isEmpty()) return null
+        val folders = if (created == null) old.folders else old.folders + created
+        writeToDisk(old.copy(bookmarks = items, folders = folders))
+        return LibraryUndo.MoveBookmarks(previous, folderId, created, now)
+    }
+
+    suspend fun undo(change: LibraryUndo): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val restored = change.restore(mutableLibrary.value) ?: return@withLock false
+            // A previous parent may have disappeared, become a descendant or gained a namesake.
+            try {
+                LibraryFolders.validate(restored)
+            } catch (_: IllegalArgumentException) {
+                return@withLock false
+            }
+            writeToDisk(restored)
+            true
         }
     }
 
@@ -168,6 +311,15 @@ class BookmarkRepository(context: Context) {
             ensureAvailable()
             val old = mutableLibrary.value
             val updated = old.copy(tags = LibraryOrdering.reorder(old.tags, BookmarkTag::id, baseOrder, orderedScope))
+            if (updated != old) writeToDisk(updated)
+        }
+    }
+
+    suspend fun reorderFolders(baseOrder: List<String>, orderedScope: List<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureAvailable()
+            val old = mutableLibrary.value
+            val updated = old.copy(folders = LibraryOrdering.reorder(old.folders, BookmarkFolder::id, baseOrder, orderedScope))
             if (updated != old) writeToDisk(updated)
         }
     }
@@ -211,7 +363,11 @@ class BookmarkRepository(context: Context) {
     }
 
     private fun writeToDisk(snapshot: LibrarySnapshot) {
-        val committed = snapshot.copy(bookmarks = snapshot.bookmarks.map { it.copy(tagIds = it.tagIds.toSet()) }, tags = snapshot.tags.toList())
+        val committed = snapshot.copy(
+            bookmarks = snapshot.bookmarks.map { it.copy(tagIds = it.tagIds.toSet()) },
+            tags = snapshot.tags.toList(),
+            folders = snapshot.folders.toList(),
+        )
         val bytes = BookmarkCodec.encode(committed).toByteArray(Charsets.UTF_8)
         require(bytes.size <= BookmarkCodec.MAX_JSON_BYTES) { "收藏文件超过安全存储上限" }
         val stream = metadata.startWrite()

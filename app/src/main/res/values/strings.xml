@@ -79,4 +79,6 @@
     <string name="crop_center">1:1 居中</string>
     <string name="crop_hint">保留完整图片，或居中截取正方形。</string>
     <string name="processing_image">正在处理图片…</string>
+    <string name="long_press_sort_hint">长按拖动卡片，松手自动保存顺序</string>
+    <string name="long_press_sort_filtered_hint">长按拖动排序，仅调整当前筛选结果</string>
 </resources>

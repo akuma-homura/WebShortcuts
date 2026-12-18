@@ -25,17 +25,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,6 +66,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppBookmarkOrganization
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppBookmarkBrowser
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
+import io.github.homura251.webshortcuts.data.BookmarkFolder
+import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.icons.CropRect
@@ -122,7 +118,12 @@ internal fun BookmarkEditor(
     browsers: List<BrowserOption> = emptyList(),
     onBrowserChange: (String?) -> Unit = {},
     onImportLocal: () -> Unit = {},
+    folders: List<BookmarkFolder> = emptyList(),
+    onFolderChange: (FolderDestination?) -> Unit = {},
+    onToggleTag: (String) -> Unit = {},
 ) {
+    val folderPaths = remember(folders) { LibraryFolders.displayPaths(folders) }
+    var showFolderPicker by rememberSaveable(state.id) { mutableStateOf(false) }
     var showBrowserPicker by rememberSaveable(state.id) { mutableStateOf(false) }
     var askDiscard by rememberSaveable(state.id) { mutableStateOf(false) }
     var roundPreview by rememberSaveable(state.id) { mutableStateOf(false) }
@@ -181,7 +182,7 @@ internal fun BookmarkEditor(
                         },
                         navigationIcon = {
                             ExpressiveTonalIconButton(onClick = requestDismiss, enabled = !state.saving) {
-                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                                Icon(AppSymbols.Close, contentDescription = stringResource(R.string.close))
                             }
                         },
                     )
@@ -207,7 +208,7 @@ internal fun BookmarkEditor(
                                 if (state.saving || processingCustomImage) {
                                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                                 } else {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Icon(AppSymbols.Check, contentDescription = null, modifier = Modifier.size(20.dp))
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Text(
@@ -237,7 +238,6 @@ internal fun BookmarkEditor(
                             .padding(horizontal = AppSpacing.content, vertical = AppSpacing.compact),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        // 1. Website / Document Details Card
                         TonalCard(modifier = Modifier.fillMaxWidth()) {
                             SectionHeader(stringResource(if (state.isLocal) R.string.local_document_details else R.string.website_details))
                             if (!state.isLocal) {
@@ -247,7 +247,7 @@ internal fun BookmarkEditor(
                                     enabled = !state.saving,
                                     label = stringResource(R.string.url_label),
                                     placeholder = stringResource(R.string.url_placeholder),
-                                    leadingIcon = Icons.Default.Link,
+                                    leadingIcon = AppSymbols.Link,
                                     supportingText = if (state.urlError != null || urlWasFocused) {
                                         state.urlError ?: stringResource(R.string.url_supporting)
                                     } else null,
@@ -270,7 +270,7 @@ internal fun BookmarkEditor(
                                 enabled = !state.saving,
                                 label = stringResource(if (state.isLocal) R.string.local_document_name_label else R.string.title_label),
                                 placeholder = stringResource(if (state.isLocal) R.string.local_document_name_hint else R.string.title_placeholder),
-                                leadingIcon = Icons.Default.TextFields,
+                                leadingIcon = AppSymbols.TextFields,
                                 supportingText = state.titleError,
                                 isError = state.titleError != null,
                                 keyboardOptions = KeyboardOptions(
@@ -281,7 +281,17 @@ internal fun BookmarkEditor(
                             )
                         }
 
-                        // 2. Unified Icon Studio Card (Preview Stage + Mask Controls + Source Mode + Framing)
+                        AppBookmarkOrganization(
+                            location = state.folderLabel(folderPaths),
+                            tags = tags,
+                            selectedTagIds = state.tagIds,
+                            newTagNames = state.newTagNames,
+                            onChooseFolder = { focusManager.clearFocus(); showFolderPicker = true },
+                            onToggleTag = onToggleTag,
+                            onEditTags = { focusManager.clearFocus(); onEditTags() },
+                            enabled = !state.saving && !state.importingFile,
+                        )
+
                         IconStudioCard(
                             state = state,
                             round = roundPreview,
@@ -306,33 +316,14 @@ internal fun BookmarkEditor(
                         }
                         if (state.error != null) ErrorNotice(state.error)
 
-                        // 3. Launch Target & Tag Organization Connected Group
-                        val tagNames = tags.filter { it.id in state.tagIds }.map { it.name } + state.newTagNames
-                        val tagSummary = if (tagNames.isEmpty()) stringResource(R.string.bookmark_tags) else tagNames.joinToString(" · ")
                         if (state.isLocal) {
                             LocalDocumentSection(state, onImportLocal)
-                            ConnectedGroup {
-                                ConnectedActionItem(
-                                    index = 0,
-                                    count = 1,
-                                    title = tagSummary,
-                                    supporting = if (tagNames.isEmpty()) null else stringResource(R.string.bookmark_tags),
-                                    icon = Icons.AutoMirrored.Filled.Label,
-                                    enabled = !state.saving,
-                                    onClick = onEditTags,
-                                    modifier = Modifier.testTag("editor_tags"),
-                                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
-                                )
-                            }
                         } else {
-                            BrowserAndTagsSection(
+                            AppBookmarkBrowser(
                                 packageName = state.browserPackage,
                                 browsers = browsers,
-                                tagSummary = tagSummary,
-                                hasTags = tagNames.isNotEmpty(),
                                 enabled = !state.saving,
                                 onChooseBrowser = { showBrowserPicker = true },
-                                onEditTags = onEditTags,
                             )
                         }
 
@@ -342,7 +333,7 @@ internal fun BookmarkEditor(
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                         ) {
                             Icon(
-                                Icons.Default.Info,
+                                AppSymbols.Info,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -357,6 +348,16 @@ internal fun BookmarkEditor(
                 }
             }
         }
+        if (showFolderPicker) AppFolderPicker(
+            title = stringResource(R.string.folder_choose), folders = folders,
+            selected = state.folderDestination, forEditor = true,
+            busy = state.saving || state.importingFile,
+            onSelect = { destination ->
+                onFolderChange(destination)
+                showFolderPicker = false
+            },
+            onDismiss = { showFolderPicker = false },
+        )
         if (showBrowserPicker) BrowserPicker(state.browserPackage, browsers, onBrowserChange) { showBrowserPicker = false }
         if (askDiscard) {
             ExpressiveAlertDialog(
@@ -485,7 +486,7 @@ private fun IconStudioCard(
                 onClick = { onSafeZoneChange(!showSafeZone) },
                 modifier = Modifier.testTag("preview_safe_zone"),
                 leadingIcon = if (showSafeZone) {
-                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    { Icon(AppSymbols.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 } else null,
                 label = { Text(stringResource(R.string.show_safe_zone)) },
             )
@@ -578,7 +579,7 @@ private fun ModeControls(
                         onClick = onRefetchIcon,
                         enabled = !state.loading && !state.saving && state.url.isNotBlank(),
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(AppSymbols.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.refetch_icon))
                     }
@@ -597,7 +598,7 @@ private fun ModeControls(
                     enabled = !state.saving && !state.loading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Icon(AppSymbols.Image, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(if (state.hasCustomImage) R.string.replace_image else R.string.choose_image))
                 }
@@ -618,7 +619,7 @@ private fun ModeControls(
                                 enabled = !state.loading && !state.saving,
                                 modifier = Modifier.testTag("crop_fit"),
                                 leadingIcon = if (state.cropRect == null) {
-                                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                    { Icon(AppSymbols.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                                 } else null,
                                 label = { Text(stringResource(R.string.crop_fit)) },
                             )
@@ -628,7 +629,7 @@ private fun ModeControls(
                                 enabled = !state.loading && !state.saving,
                                 modifier = Modifier.testTag("crop_center"),
                                 leadingIcon = if (state.centerCrop) {
-                                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                    { Icon(AppSymbols.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                                 } else null,
                                 label = { Text(stringResource(R.string.crop_center)) },
                             )
@@ -638,7 +639,7 @@ private fun ModeControls(
                             enabled = !state.loading && !state.saving,
                             modifier = Modifier.fillMaxWidth().testTag("free_crop"),
                         ) {
-                            Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(AppSymbols.Crop, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.free_crop_entry))
                         }

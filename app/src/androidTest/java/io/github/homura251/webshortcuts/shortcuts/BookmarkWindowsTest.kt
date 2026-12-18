@@ -154,6 +154,17 @@ class BookmarkWindowsTest {
             instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(bookmark.url)
                 ?.firstOrNull()?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         }
+        // MainActivity can resume before the recreated host finishes moving to the back.
+        // Let the host finish hiding so EXPAND cannot race that transition and lose focus.
+        await("The hidden fixture host must stop with the collection focused beneath PiP") {
+            var settled = false
+            instrumentation.runOnMainSync {
+                settled = main.hasWindowFocus() && ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(Stage.STOPPED).filterIsInstance<BookmarkWindowActivity>()
+                    .any { it.taskId == task }
+            }
+            settled && instrumentation.uiAutomation.windows.any { it.isInPictureInPictureMode }
+        }
         assertMinimizedAndRestore(task, main)
         // Android may retain a separate task after PiP; the actual browser instance and page
         // must survive, irrespective of the system-assigned browser task ID.

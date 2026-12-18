@@ -1,0 +1,9 @@
+<resources>
+    <string name="editor_folder_create_hint">保存收藏时一起创建</string>
+    <string name="editor_folder_pending">%1$s（待新建）</string>
+    <string name="editor_folder_edit">修改待建文件夹</string>
+    <string name="editor_folder_select">选用</string>
+    <string name="editor_folder_parent">上级文件夹</string>
+    <string name="editor_folder_parent_deleted">上级已删除</string>
+    <string name="editor_folder_parent_required">上级已删除，请重新选择上级文件夹。</string>
+</resources>

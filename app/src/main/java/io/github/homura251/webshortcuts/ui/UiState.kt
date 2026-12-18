@@ -1,11 +1,14 @@
 package io.github.homura251.webshortcuts.ui
 
 import android.graphics.Bitmap
+import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.shortcuts.BrowserOption
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderDestination
+import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
 import io.github.homura251.webshortcuts.icons.CropRect
@@ -36,11 +39,96 @@ data class HomeUiState(
     val browsers: List<BrowserOption> = emptyList(),
     val importingLocal: Boolean = false,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
+    val page: HomePage = HomePage.BOOKMARKS,
+    val folderQuery: String = "",
+    val folders: List<BookmarkFolder> = emptyList(),
+    val folder: FolderRoute? = null,
+    val folderSaving: Boolean = false,
+    val folderError: String? = null,
+    val newFolderName: String = "",
+    // The active scope stays in query/tagFilter/sourceFilter for selection, sorting and creation.
+    // Keep only the inactive views here, including the last detail when back at the directory.
+    internal val savedBookmarks: BookmarkScope? = null,
+    internal val savedFolder: BookmarkScope? = null,
+) {
+    val inFolder get() = page == HomePage.FOLDERS && folder != null
+    val folderIndex get() = page == HomePage.FOLDERS && folder == null
+    val activeFolder get() = folder.takeIf { inFolder }
+    val canNavigate get() = !loading && error == null && !selectionMode && !transferBusy &&
+        !tagSaving && !folderSaving && !importingLocal && editor == null && tagEditor == null && reorder == null
+
+    internal val bookmarkScope get() = if (page == HomePage.BOOKMARKS) BookmarkScope(query, tagFilter, sourceFilter)
+        else savedBookmarks ?: BookmarkScope()
+    internal val folderScope get() = if (inFolder) BookmarkScope(query, tagFilter, sourceFilter, folder)
+        else savedFolder
+
+    internal fun selectPage(target: HomePage): HomeUiState {
+        if (!canNavigate || (target == page && !inFolder)) return this
+        // Switching tabs preserves the folder stack. Reselecting the active tab pops to its root.
+        return showScopes(target, bookmarkScope, folderScope, showDetail = target != page && folder != null)
+    }
+
+    internal fun openFolder(route: FolderRoute): HomeUiState {
+        if (!canNavigate || !route.existsIn(folders)) return this
+        val detail = folderScope?.takeIf { it.folder == route } ?: BookmarkScope(folder = route)
+        return showScopes(HomePage.FOLDERS, bookmarkScope, detail, showDetail = true)
+    }
+
+    internal fun navigateBack(): HomeUiState {
+        if (!inFolder) return selectPage(HomePage.BOOKMARKS)
+        val parent = folders.firstOrNull { it.id == folder?.id }?.parentId
+        return if (parent != null) openFolder(FolderRoute(parent)) else selectPage(HomePage.FOLDERS)
+    }
+
+    internal fun showScopes(
+        target: HomePage,
+        collection: BookmarkScope,
+        detail: BookmarkScope?,
+        showDetail: Boolean,
+    ): HomeUiState {
+        val route = detail?.folder?.takeIf { showDetail }
+        val active = when {
+            target == HomePage.BOOKMARKS -> collection
+            route != null -> detail
+            else -> BookmarkScope()
+        }
+        return copy(
+            page = target, folder = route,
+            query = active.query, tagFilter = active.filter, sourceFilter = active.source,
+            savedBookmarks = collection.takeIf { target == HomePage.FOLDERS },
+            savedFolder = detail.takeUnless { target == HomePage.FOLDERS && route != null },
+        )
+    }
+}
+
+enum class HomePage { BOOKMARKS, FOLDERS }
+
+/** A null route means no directory scope. A route with a null ID is the unfiled view. */
+data class FolderRoute(val id: String? = null) {
+    internal fun existsIn(folders: List<BookmarkFolder>) = id == null || folders.any { it.id == id }
+}
+
+data class BookmarkScope(
+    val query: String = "",
+    val filter: TagFilter = TagFilter(),
+    val source: SourceFilter = SourceFilter.ALL,
+    val folder: FolderRoute? = null,
 )
+
+/** Apply the same directory boundaries to the displayed list and to a manual reorder. */
+internal fun visibleFolders(
+    folders: List<BookmarkFolder>,
+    folder: FolderRoute?,
+    query: String,
+): List<BookmarkFolder> = when {
+    folder != null && folder.id == null -> emptyList()
+    folder != null || query.isBlank() -> LibraryFolders.children(folders, folder?.id)
+    else -> LibraryFolders.matchingIds(folders, query).let { ids -> folders.filter { it.id in ids } }
+}
 
 enum class SourceFilter { ALL, WEB, LOCAL }
 
-enum class OrderTarget { BOOKMARKS, TAGS }
+enum class OrderTarget { BOOKMARKS, TAGS, FOLDERS }
 
 data class ReorderUiState(
     val target: OrderTarget,
@@ -52,6 +140,9 @@ data class ReorderUiState(
     val saving: Boolean = false,
     val error: String? = null,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
+    val inline: Boolean = false,
+    val initialOrder: List<String> = emptyList(),
+    val folder: FolderRoute? = null,
 )
 
 enum class TagEditMode { SET, ADD, REMOVE }
@@ -98,6 +189,10 @@ data class EditorUiState(
     val localFileName: String? = null,
     val localDisplayName: String? = null,
     val importingFile: Boolean = false,
+    val folderDestination: FolderDestination? = null,
+    internal val folderChanged: Boolean = false,
 ) {
+    val folderId get() = (folderDestination as? FolderDestination.Existing)?.id
+    val newFolder get() = folderDestination as? FolderDestination.New
     val isLocal: Boolean get() = sourceType != BookmarkSourceType.WEB
 }

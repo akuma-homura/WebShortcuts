@@ -57,7 +57,7 @@ class TagUiTest {
         assertEquals(0, opens.get())
     }
 
-    @Test fun longPressEntersSelectionAndClickingATagThenSelectsTheBookmark() {
+    @Test fun cardMenuEntersSelectionAndClickingATagThenSelectsTheBookmark() {
         val opens = AtomicInteger()
         val selections = AtomicInteger()
         var selecting by mutableStateOf(false)
@@ -66,11 +66,12 @@ class TagUiTest {
             WebShortcutsTheme(dynamicColor = false) {
                 BookmarkCard(item, IconResolver(context, IconStore(context), IconProcessor()), false, null,
                     { opens.incrementAndGet() }, {}, {}, {}, {}, {}, tags = listOf(tag),
-                    onLongClick = { selecting = true; selections.incrementAndGet() },
-                    selectionMode = selecting, onSelect = { selections.incrementAndGet() })
+                    selectionMode = selecting,
+                    onSelect = { selecting = true; selections.incrementAndGet() })
             }
         }
-        compose.onNodeWithTag("bookmark_card_one").performTouchInput { longClick() }
+        compose.onNodeWithTag("bookmark_menu_one").performClick()
+        compose.onNodeWithTag("select_bookmark_one").performClick()
         assertTrue(selecting)
         compose.onNodeWithTag("card_tag_work").performClick()
         assertEquals(2, selections.get())
@@ -95,6 +96,40 @@ class TagUiTest {
         assertFalse(home.tagFilter.active)
     }
 
+    @Test fun tagCountsFollowTheFolderQueryAndSourceWithoutApplyingSelectedTags() {
+        val filed = item.copy(folderId = "work", title = "Report")
+        val other = filed.copy(id = "second", tagIds = setOf(secondTag.id))
+        val untagged = filed.copy(id = "blank", tagIds = emptySet())
+        var home by mutableStateOf(HomeUiState(
+            loading = false, folders = listOf(BookmarkFolder("work", "Work")),
+            bookmarks = listOf(
+                filed, other, untagged,
+                filed.copy(id = "outside", folderId = null),
+                untagged.copy(id = "mismatch", title = "Budget"),
+                other.copy(id = "offline", url = "", sourceType = BookmarkSourceType.HTML),
+            ),
+            page = HomePage.FOLDERS, folder = FolderRoute("work"), query = "Report",
+            sourceFilter = SourceFilter.WEB, tags = listOf(tag, secondTag), tagFilter = TagFilter(setOf(tag.id)),
+        ))
+        compose.setContent { WebShortcutsTheme(dynamicColor = false) {
+            Column { TagFilterContent(home) { home = home.copy(tagFilter = it) } }
+        } }
+        compose.onNodeWithTag("filter_all").assertTextContains("当前范围").assertTextContains("3")
+        compose.onNodeWithTag("filter_untagged").assertTextContains("1")
+        compose.onNodeWithTag("filter_tag_work").assertTextContains("1")
+        compose.onNodeWithTag("filter_tag_docs").assertTextContains("1")
+        compose.onNodeWithTag("filter_all").performClick()
+        assertFalse(home.tagFilter.active)
+        assertEquals(FolderRoute("work"), home.activeFolder)
+        assertEquals("Report", home.query)
+        assertEquals(SourceFilter.WEB, home.sourceFilter)
+        compose.runOnIdle { home = home.copy(folder = FolderRoute()) }
+        compose.onNodeWithTag("filter_all").assertTextContains("1")
+        compose.onNodeWithTag("filter_tag_docs").assertTextContains("0")
+        compose.runOnIdle { home = home.copy(page = HomePage.BOOKMARKS, query = "", sourceFilter = SourceFilter.ALL) }
+        compose.onNodeWithTag("filter_all").assertTextContains("全部收藏").assertTextContains("6")
+    }
+
     @Test fun clearingTagsKeepsSearchAndClearingSearchKeepsTags() {
         var home by mutableStateOf(HomeUiState(loading = false, bookmarks = listOf(item), tags = listOf(tag),
             query = "Site", tagFilter = TagFilter(setOf(tag.id))))
@@ -114,6 +149,30 @@ class TagUiTest {
         compose.onNodeWithContentDescription("清除搜索").performClick()
         assertEquals("", home.query)
         assertEquals(setOf(tag.id), home.tagFilter.ids)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w640dp-h360dp-land")
+    fun landscapeTagPanelKeepsAFullChoiceVisibleWhileEnteringATag() {
+        val applies = AtomicInteger()
+        compose.setContent { WebShortcutsTheme(dynamicColor = false) {
+            TagPanel("添加标签", {}) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    TagEditorContent(
+                        (0..30).map { BookmarkTag("tag-$it", "Label $it") },
+                        TagEditorUiState(setOf(item.id), mode = TagEditMode.ADD, pendingName = "Label"),
+                        onToggle = {}, onToggleNew = {}, onCreate = {}, onApply = { applies.incrementAndGet() },
+                    )
+                }
+            }
+        } }
+        compose.onNodeWithTag("edit_tag_search").assertIsDisplayed()
+        compose.onNodeWithTag("tag_pending_save_hint").assertIsDisplayed()
+        compose.onNodeWithTag("edit_tag_list").assertHeightIsAtLeast(48.dp)
+            .performScrollToNode(hasTestTag("edit_tag_tag-30"))
+        compose.onNodeWithTag("edit_tag_tag-30").assertIsDisplayed()
+        compose.onNodeWithTag("apply_tags").assertIsDisplayed().performClick()
+        assertEquals(1, applies.get())
     }
 
     @Test fun twoHundredPercentTextStillReachesTagSaveAndScrollableChoices() {

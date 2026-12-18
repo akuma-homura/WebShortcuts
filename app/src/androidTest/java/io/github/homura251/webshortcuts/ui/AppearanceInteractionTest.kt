@@ -14,9 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsToggleable
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -71,6 +73,22 @@ class AppearanceInteractionTest {
             val expected = AppearancePreferences(ThemeMode.DARK, false, ThemePalette.OCEAN, LayoutMode.GRID)
             assertEquals(expected, preferences.state.value)
             assertEquals(expected, ThemePreferences(context).state.value)
+        }
+    }
+
+    @Test fun eachPaletteIsReachableInACompactViewport() {
+        val appearance = mutableStateOf(AppearancePreferences(dynamicColor = false))
+        compose.setContent {
+            WebShortcutsTheme(dynamicColor = false) {
+                Box(Modifier.requiredSize(320.dp, 480.dp)) {
+                    AppearanceContent(appearance.value, { appearance.value = it }, {})
+                }
+            }
+        }
+        ThemePalette.entries.forEach { palette ->
+            compose.onNodeWithTag("palette_${palette.name.lowercase()}").performScrollTo()
+                .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+                .performClick().assertIsSelected()
         }
     }
 

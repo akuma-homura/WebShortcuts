@@ -14,11 +14,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -52,6 +47,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.homura251.webshortcuts.R
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppSymbols
 import io.github.homura251.webshortcuts.ui.components.ChoiceChipSurface
 import io.github.homura251.webshortcuts.ui.components.ExpressiveIconButton
 import io.github.homura251.webshortcuts.ui.theme.AppTheme
@@ -95,7 +91,7 @@ internal fun CompactTagChoice(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (selected && fill && onRemove == null) Icon(Icons.Default.Check, null, Modifier.size(16.dp))
+                if (selected && fill && onRemove == null) Icon(AppSymbols.Check, null, Modifier.size(16.dp))
                 Text(
                     name,
                     if (fill) Modifier.weight(1f) else Modifier,
@@ -113,7 +109,7 @@ internal fun CompactTagChoice(
                 enabled = enabled,
                 modifier = Modifier.align(Alignment.CenterEnd).size(48.dp).testTag("${key}_remove"),
             ) {
-                Icon(Icons.Default.Close, stringResource(R.string.remove_selected_tag, name), Modifier.size(16.dp))
+                Icon(AppSymbols.Close, stringResource(R.string.remove_selected_tag, name), Modifier.size(16.dp))
             }
         }
     }
@@ -131,6 +127,7 @@ internal fun TagSearchInput(
     addKey: String = "add_tag",
     onSearch: () -> Unit = {},
     onComposingChange: (Boolean) -> Unit = {},
+    label: String? = null,
 ) {
     var editing by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     var composingEnter by remember { mutableStateOf(false) }
@@ -198,8 +195,8 @@ internal fun TagSearchInput(
                     }
                 } else false
             },
-        label = { Text(stringResource(if (onAdd == null) R.string.search_tags else R.string.search_or_add_tags)) },
-        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        label = { Text(label ?: stringResource(if (onAdd == null) R.string.search_tags else R.string.search_or_add_tags)) },
+        leadingIcon = { Icon(AppSymbols.Search, contentDescription = null) },
         trailingIcon = if (onAdd == null) null else {
             {
                 ExpressiveIconButton(
@@ -207,7 +204,7 @@ internal fun TagSearchInput(
                     enabled = !busy && editing.composition == null && editing.text.isNotBlank(),
                     modifier = Modifier.size(48.dp).testTag(addKey),
                 ) {
-                    Icon(Icons.Default.Add, stringResource(R.string.add_entered_tag))
+                    Icon(AppSymbols.Add, stringResource(R.string.add_entered_tag))
                 }
             }
         },

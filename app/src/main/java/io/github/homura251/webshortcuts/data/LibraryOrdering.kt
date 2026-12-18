@@ -5,6 +5,7 @@ import java.util.Locale
 
 enum class BookmarkSortField { CREATED_AT, UPDATED_AT, TITLE, MANUAL }
 enum class TagSortField { NAME, COUNT, MANUAL }
+enum class FolderSortField { NAME, COUNT, MANUAL }
 enum class SortDirection { ASCENDING, DESCENDING }
 
 data class LibrarySortPreferences(
@@ -12,9 +13,11 @@ data class LibrarySortPreferences(
     val bookmarkDirection: SortDirection = SortDirection.DESCENDING,
     val tags: TagSortField = TagSortField.NAME,
     val tagDirection: SortDirection = SortDirection.ASCENDING,
+    val folders: FolderSortField = FolderSortField.NAME,
+    val folderDirection: SortDirection = SortDirection.ASCENDING,
 )
 
-class OrderConflictException : IllegalStateException("收藏或标签已发生变化，请重新进入整理")
+class OrderConflictException : IllegalStateException("收藏、文件夹或标签已发生变化，请重新进入整理")
 
 /** Display sorting never mutates the stored, global manual order. */
 object LibraryOrdering {
@@ -49,6 +52,21 @@ object LibraryOrdering {
     fun tagCounts(items: List<BookmarkItem>): Map<String, Int> = buildMap {
         items.forEach { item -> item.tagIds.forEach { id -> put(id, (get(id) ?: 0) + 1) } }
     }
+
+    fun folders(library: LibrarySnapshot, preferences: LibrarySortPreferences,
+                locale: Locale = Locale.getDefault()): List<BookmarkFolder> {
+        if (preferences.folders == FolderSortField.MANUAL) return library.folders
+        val counts = folderCounts(library.bookmarks)
+        val names = Collator.getInstance(locale).apply { strength = Collator.SECONDARY }
+        return library.folders.sortedWith { a, b ->
+            directed(if (preferences.folders == FolderSortField.COUNT) (counts[a.id] ?: 0).compareTo(counts[b.id] ?: 0)
+                else names.compare(a.name, b.name), preferences.folderDirection)
+        }
+    }
+
+    /** Only the contents of a folder count here, never its descendants or unrelated tags. */
+    fun folderCounts(items: List<BookmarkItem>): Map<String, Int> =
+        items.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
 
     /** Replace only the visible slots, resolving IDs against the latest records under the repo lock. */
     fun <T> reorder(items: List<T>, id: (T) -> String, baseOrder: List<String>, orderedScope: List<String>): List<T> {

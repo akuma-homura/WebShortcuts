@@ -37,6 +37,15 @@ data class BookmarkItem(
     val browserPackage: String? = null,
     val localFileName: String? = null,
     val localDisplayName: String? = null,
+    /** A bookmark has one location, independent of its zero or more tags. Null means unfiled. */
+    val folderId: String? = null,
 ) {
     val isLocal: Boolean get() = sourceType != BookmarkSourceType.WEB
 }
+
+/** Both catalogs and all associations form one persisted, observable transaction. */
+data class LibrarySnapshot(
+    val bookmarks: List<BookmarkItem> = emptyList(),
+    val tags: List<BookmarkTag> = emptyList(),
+    val folders: List<BookmarkFolder> = emptyList(),
+)
