@@ -56,6 +56,14 @@ CI 的 Debug APK 使用 R8 移除未使用的代码和资源，保留调试能�
 
 安装新版 Debug 时请保留正式版。不同 CI 运行的调试签名可能不同，若无法覆盖旧的 WebShortcuts Debug，请先备份其中的收藏，再仅卸载调试版。早期共用正式包名的调试版不会自动迁移到新包名。
 
+## main 自动预发布
+
+推送或合并到 `main` 后，Android CI 完成构建、单元测试、Lint 和 Android 15 设备测试。全部通过后，Main pre-release 自动发布本次构建的正式签名 APK 和 `SHA256SUMS.txt`。预发布按 Android CI 编号和提交短码命名，例如 `main-179-2661d65`。GitHub 的 Latest 仍指向正式版。
+
+预发布包与正式版共用包名和应用数据，安装前建议导出 ZIP 备份。发布流程校验 APK 的来源提交、摘要、包名和正式证书，再回下载核对附件。签名证书如需轮换，请同步核对并更新发布脚本中的公开指纹。
+
+PR 构建、失败或取消的构建不会自动发布。要补发某次成功的 main 推送构建，在 Actions 中运行 Main pre-release，输入 Android CI 链接中 `/runs/` 后的数字 ID。重试不会覆盖已经发布的附件。
+
 ## 将 APK 发布到版本标签
 
 Android CI 的手动发布使用两个可选字段：`publish_tag` 和 `build_run_id`。留空时正常构建和测试；填写版本标签及已成功的 CI 运行 ID 时，只发布这次运行的产物，不重复构建。

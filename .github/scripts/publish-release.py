@@ -1,4 +1,4 @@
-"""Sign and publish immutable APKs from a successful, tag-matching Android CI run."""
+"""Sign APKs and publish verified Android CI builds as tagged releases or main previews."""
 import argparse
 import base64
 import binascii
@@ -12,6 +12,11 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+
+
+# Public fingerprint of the existing WebShortcuts release key. No signing key is
+# required in the main preview publisher.
+RELEASE_CERT_SHA256 = '070f0b6d8fc7b2a1fc7aeb75ff2fa4317ffbb8e2916aa5ba6b21091560f3d8fe'
 
 
 def command(*args, env=None):
@@ -170,6 +175,17 @@ def select_artifact(artifacts, *names, required=True):
     return {key: matches[0].get(key) for key in ('id', 'name', 'digest')}
 
 
+def verified_artifacts(repo, run_id):
+    jobs = api(f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest')['jobs']
+    build_and_unit_tests = ('Build APKs', 'Unit tests and lint')
+    if not any(job['name'] in build_and_unit_tests for job in jobs):
+        build_and_unit_tests = ('Build, test and lint',)
+    for name in (*build_and_unit_tests, 'Android 35 device tests'):
+        if not any(j['name'] == name and j['status'] == 'completed' and j['conclusion'] == 'success' for j in jobs):
+            raise ValueError(f'Missing successful job: {name}')
+    return api(f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100')['artifacts']
+
+
 def validate():
     repo, tag, run_id = inputs()
     ref = api(f'repos/{repo}/git/ref/tags/{tag}')['object']
@@ -182,14 +198,7 @@ def validate():
     sha = ref['sha']
     run = api(f'repos/{repo}/actions/runs/{run_id}')
     validate_run(run, repo, sha)
-    jobs = api(f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest')['jobs']
-    build_and_unit_tests = ('Build APKs', 'Unit tests and lint')
-    if not any(job['name'] in build_and_unit_tests for job in jobs):
-        build_and_unit_tests = ('Build, test and lint',)
-    for name in (*build_and_unit_tests, 'Android 35 device tests'):
-        if not any(j['name'] == name and j['status'] == 'completed' and j['conclusion'] == 'success' for j in jobs):
-            raise ValueError(f'Missing successful job: {name}')
-    artifacts = api(f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100')['artifacts']
+    artifacts = verified_artifacts(repo, run_id)
     apks = [
         select_artifact(artifacts, 'app-debug.apk', 'WebShortcuts-debug'),
         select_artifact(artifacts, 'app-release-unsigned.apk', 'WebShortcuts-release-unsigned'),
@@ -237,7 +246,7 @@ def test_counts(directory):
     return counts
 
 
-def verify_apk_metadata(apk_path: Path, expected_tag: str, expected_commit: str | None, tools: Path, *, debug=False):
+def verify_apk_metadata(apk_path: Path, expected_tag: str | None, expected_commit: str | None, tools: Path, *, debug=False):
     if expected_commit is not None:
         with zipfile.ZipFile(apk_path) as apk:
             embedded = apk.read('META-INF/version-control-info.textproto').decode()
@@ -247,8 +256,11 @@ def verify_apk_metadata(apk_path: Path, expected_tag: str, expected_commit: str 
     version = re.search(r"versionName='([^']+)'", badging).group(1)
     version_code = int(re.search(r"versionCode='(\d+)'", badging).group(1))
     expected_id = 'io.github.homura251.webshortcuts' + ('.debug' if debug else '')
-    if version != expected_tag.removeprefix('v') or not badging.startswith(f"package: name='{expected_id}'"):
+    wrong_version = expected_tag is not None and version != expected_tag.removeprefix('v')
+    if wrong_version or not badging.startswith(f"package: name='{expected_id}'"):
         raise ValueError(f'APK package/version does not match the requested release: {apk_path.name}')
+    if not debug and 'application-debuggable' in badging:
+        raise ValueError('Refusing a debuggable release package')
     return version, version_code
 
 
@@ -346,6 +358,51 @@ def package():
     print(f'Prepared {len(list(output.iterdir()))} immutable assets for {value["tag"]}')
 
 
+def main_build():
+    repo, run_id = os.environ['GH_REPO'], os.environ['BUILD_RUN_ID']
+    if not re.fullmatch(r'[1-9]\d{0,19}', run_id):
+        raise ValueError('Invalid Android CI run ID')
+    run = api(f'repos/{repo}/actions/runs/{run_id}')
+    sha = run['head_sha']
+    if not re.fullmatch(r'[0-9a-f]{40}', sha) or run['head_branch'] != 'main' or run['event'] != 'push':
+        raise ValueError('Only push builds of main can be published automatically')
+    validate_run(run, repo, sha)
+    artifact = select_artifact(verified_artifacts(repo, run_id), 'app-release.apk')
+    return repo, run, artifact
+
+
+def validate_main():
+    _, _, artifact = main_build()
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        output.write(f'artifact-id={artifact["id"]}\n')
+
+
+def publish_main():
+    repo, run, artifact = main_build()
+    sha, number = run['head_sha'], run['run_number']
+    tag = f'main-{number}-{sha[:7]}'
+    apk = Path('downloaded-apks/app-release.apk')
+    digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    if artifact['digest'] != f'sha256:{digest}':
+        raise ValueError('Signed APK digest does not match the source run')
+    tools = find_build_tools()
+    if verify_apk_cert_sha256(apk, tools) != RELEASE_CERT_SHA256:
+        raise ValueError('Unexpected WebShortcuts signing certificate')
+    version, code = verify_apk_metadata(apk, None, sha, tools)
+    assets = Path('release-assets')
+    assets.mkdir()
+    filename = f'WebShortcuts-{tag}-release.apk'
+    shutil.copyfile(apk, assets / filename)
+    (assets / 'SHA256SUMS.txt').write_text(f'{digest}  {filename}\n')
+    Path('RELEASE-NOTES.md').write_text(
+        f'WebShortcuts {version}（{code}）· main 预发布版\n\n'
+        f'安装 `{filename}`。此 APK 采用正式签名，与正式版共用包名和收藏数据，建议先导出备份。\n\n'
+        f'[Android CI #{number}]({run["html_url"]}) 已通过构建、单元测试、Lint 和 Android 15 设备测试。\n\n'
+        f'提交 `{sha}`\n\nSHA-256 `{digest}`\n'
+    )
+    publish_assets(repo, tag, prerelease=True, target_sha=sha, title=f'WebShortcuts {version} · CI #{number} (main)')
+
+
 def publish():
     value = validation()
     repo, tag, run_id = inputs()
@@ -355,29 +412,40 @@ def publish():
         raise ValueError('Release tag, build attempt or artifacts changed during publication')
     build_info_files = list(Path('release-assets').glob('*-BUILD-INFO.json'))
     release_signed = bool(build_info_files and json.loads(build_info_files[0].read_text()).get('releaseSigned'))
-    prerelease = is_prerelease_release(tag, release_signed)
+    publish_assets(repo, tag, is_prerelease_release(tag, release_signed))
 
-    found = subprocess.run(
-        ['gh', 'release', 'view', tag, '--repo', repo, '--json', 'isDraft,assets,url'],
-        capture_output=True, text=True,
-    )
+
+def publish_assets(repo, tag, prerelease, *, target_sha=None, title=None):
+    if target_sha:
+        if not prerelease:
+            raise ValueError('Main builds must be prereleases')
+        refs = api(f'repos/{repo}/git/matching-refs/tags/{tag}')
+        for ref in refs:
+            if ref['ref'] == f'refs/tags/{tag}' and ref['object']['sha'] != target_sha:
+                raise ValueError('Existing main tag points to another commit')
+    view = ['gh', 'release', 'view', tag, '--repo', repo, '--json', 'isDraft,isPrerelease,targetCommitish,assets,url']
+    found = subprocess.run(view, capture_output=True, text=True)
     if found.returncode:
         if 'not found' not in found.stderr.lower() and '404' not in found.stderr:
             raise RuntimeError(found.stderr)
         create_args = [
-            'gh', 'release', 'create', tag, '--repo', repo, '--verify-tag', '--draft',
-            '--title', f'WebShortcuts {tag}', '--notes-file', 'RELEASE-NOTES.md',
+            'gh', 'release', 'create', tag, '--repo', repo, '--draft',
+            '--title', title or f'WebShortcuts {tag}', '--notes-file', 'RELEASE-NOTES.md',
         ]
+        create_args.extend(['--target', target_sha, '--latest=false'] if target_sha else ['--verify-tag'])
         if prerelease:
             create_args.append('--prerelease')
         command(*create_args)
-        found = subprocess.run(
-            ['gh', 'release', 'view', tag, '--repo', repo, '--json', 'isDraft,assets,url'],
-            capture_output=True, text=True, check=True,
-        )
+        found = subprocess.run(view, capture_output=True, text=True, check=True)
     release = json.loads(found.stdout)
+    if target_sha and (not release['isPrerelease'] or release['targetCommitish'] != target_sha):
+        raise ValueError('Refusing to change an unrelated release')
     existing = {a['name']: a for a in release['assets']}
     files = sorted(Path('release-assets').iterdir())
+    if target_sha:
+        expected = {p.name for p in files}
+        if set(existing) - expected or (not release['isDraft'] and set(existing) != expected):
+            raise ValueError('Refusing to change unexpected main release assets')
     existing_downloads = Path('existing-downloads')
     existing_downloads.mkdir(exist_ok=False)
     for path in files:
@@ -400,7 +468,9 @@ def publish():
             f'--prerelease={"true" if prerelease else "false"}',
             '--notes-file', 'RELEASE-NOTES.md',
         ]
-        if not prerelease:
+        if target_sha:
+            edit_args.append('--latest=false')
+        elif not prerelease:
             edit_args.append('--latest')
         command(*edit_args)
     url = command('gh', 'release', 'view', tag, '--repo', repo, '--json', 'url', '--jq', '.url')
@@ -412,5 +482,7 @@ def publish():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('phase', choices=['sign', 'validate', 'package', 'publish'])
-    {'sign': sign, 'validate': validate, 'package': package, 'publish': publish}[parser.parse_args().phase]()
+    phases = {'sign': sign, 'validate': validate, 'package': package, 'publish': publish,
+              'validate-main': validate_main, 'publish-main': publish_main}
+    parser.add_argument('phase', choices=phases)
+    phases[parser.parse_args().phase]()

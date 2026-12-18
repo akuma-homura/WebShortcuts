@@ -1,9 +1,13 @@
 import base64
+import hashlib
 import importlib.util
+import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 spec = importlib.util.spec_from_file_location('publisher', Path(__file__).parents[1] / 'publish-release.py')
 publisher = importlib.util.module_from_spec(spec)
@@ -26,6 +30,68 @@ class PublicationGuardsTest(unittest.TestCase):
 
     def test_successful_exact_commit_build_is_accepted(self):
         publisher.validate_run(self.run, self.repo, self.sha)
+
+    def test_main_source_requires_push_success_and_all_three_jobs(self):
+        run = dict(self.run, event='push', head_branch='main')
+        jobs = [dict(name=name, status='completed', conclusion='success') for name in
+                ('Build APKs', 'Unit tests and lint', 'Android 35 device tests')]
+        asset = dict(id=123, name='app-release.apk', expired=False, digest='sha256:123')
+        with patch.dict(os.environ, GH_REPO=self.repo, BUILD_RUN_ID='123'), patch.object(publisher, 'api') as api:
+            api.side_effect = [run, {'jobs': jobs}, {'artifacts': [asset]}]
+            self.assertEqual(123, publisher.main_build()[2]['id'])
+            for change in [dict(event='pull_request'), dict(event='workflow_dispatch'), dict(head_branch='dev'),
+                           dict(conclusion='failure'), dict(head_repository={'full_name': 'fork/app'})]:
+                api.side_effect = [dict(run, **change)]
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    publisher.main_build()
+            api.side_effect = [run, {'jobs': jobs[:-1]}]
+            with self.assertRaisesRegex(ValueError, 'Android 35'):
+                publisher.main_build()
+            api.side_effect = [run, {'jobs': jobs}, {'artifacts': [dict(asset, name='app-debug.apk')]}]
+            with self.assertRaisesRegex(ValueError, 'app-release.apk'):
+                publisher.main_build()
+
+    def test_main_apk_is_verified_before_any_release_write(self):
+        run = dict(self.run, run_number=179, html_url='https://example.org/run')
+        artifact = {'digest': 'sha256:wrong'}
+        with tempfile.TemporaryDirectory() as directory, patch.object(publisher, 'main_build',
+                return_value=(self.repo, run, artifact)), patch.object(publisher, 'publish_assets') as publish, \
+                patch.object(publisher, 'verify_apk_metadata', return_value=('1.5.5', 25)) as metadata, \
+                patch.object(publisher, 'verify_apk_cert_sha256', return_value='0' * 64) as cert:
+            saved = Path.cwd()
+            try:
+                os.chdir(directory)
+                Path('downloaded-apks').mkdir()
+                Path('downloaded-apks/app-release.apk').write_bytes(b'apk')
+                with self.assertRaisesRegex(ValueError, 'digest'):
+                    publisher.publish_main()
+                artifact['digest'] = 'sha256:' + hashlib.sha256(b'apk').hexdigest()
+                with self.assertRaisesRegex(ValueError, 'certificate'):
+                    publisher.publish_main()
+                publish.assert_not_called()
+                cert.return_value = publisher.RELEASE_CERT_SHA256
+                publisher.publish_main()
+                self.assertEqual(self.sha, metadata.call_args.args[2])
+                self.assertEqual('main-179-aaaaaaa', publish.call_args.args[1])
+                self.assertTrue(publish.call_args.kwargs['prerelease'])
+                self.assertEqual(self.sha, publish.call_args.kwargs['target_sha'])
+                self.assertEqual(b'apk', next(Path('release-assets').glob('*.apk')).read_bytes())
+                self.assertIn(hashlib.sha256(b'apk').hexdigest(), Path('release-assets/SHA256SUMS.txt').read_text())
+            finally:
+                os.chdir(saved)
+
+    def test_main_release_cannot_replace_an_existing_tag_or_stable_release(self):
+        tag = 'main-179-aaaaaaa'
+        conflict = {'ref': 'refs/tags/' + tag, 'object': {'sha': 'b' * 40}}
+        with patch.object(publisher, 'api', return_value=[conflict]) as api, \
+                patch.object(publisher.subprocess, 'run') as view, patch.object(publisher, 'command') as write:
+            with self.assertRaisesRegex(ValueError, 'another commit'):
+                publisher.publish_assets(self.repo, tag, True, target_sha=self.sha)
+            api.return_value = []
+            view.return_value = SimpleNamespace(returncode=0, stdout=json.dumps({'isPrerelease': False}))
+            with self.assertRaisesRegex(ValueError, 'unrelated release'):
+                publisher.publish_assets(self.repo, tag, True, target_sha=self.sha)
+            write.assert_not_called()
 
     def test_debug_and_release_have_distinct_package_ids(self):
         for debug, suffix in ((False, ''), (True, '.debug')):
