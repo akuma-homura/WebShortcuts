@@ -132,8 +132,14 @@ class BookmarkWindowsTest {
         val returnedMain = collection()
         assertEquals(main.taskId, returnedMain.taskId)
         assertEquals("A hidden anchor must remain reusable", firstTask, open(returnedMain, edited))
+        await("The reused card must show its new browser before closing") {
+            hasVisibleTask(firstTask) && manager.appTasks.any { task ->
+                task.taskInfo?.let { it.taskId == firstTask && it.numActivities > 1 } == true
+            }
+        }
         instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         await("The reused empty card must hide again") { !hasVisibleTask(firstTask) }
+        assertTrue("Hiding the empty host must not close the other tab", hasVisibleTask(secondTask))
     }
 
     @Test

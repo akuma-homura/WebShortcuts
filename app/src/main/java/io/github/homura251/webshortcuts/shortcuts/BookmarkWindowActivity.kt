@@ -27,16 +27,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlin.coroutines.coroutineContext
 
 /** Keeps the browser's Custom Tab above a bookmark-specific document root, never above MainActivity. */
 class BookmarkWindowActivity : ComponentActivity() {
     private val tabSession by viewModels<BookmarkTabSession>()
     private var routingJob: Job? = null
+    private var emptyHostCheck: Job? = null
     private var browserOpened = false
     private var leftForBrowser = false
-    private var routingGeneration = 0
     private var hasHostedTab = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,10 +58,12 @@ class BookmarkWindowActivity : ComponentActivity() {
         super.onResume()
         // Removing a PiP parent task also removes its floating child. Keep the empty anchor
         // reusable but hide its card and move it behind the underlying app instead.
-        val generation = routingGeneration
-        if (browserOpened && leftForBrowser) lifecycleScope.launch {
-            yield()
-            if (generation == routingGeneration && browserOpened && isEmptyHost()) hideHost()
+        // Reusing a paused document can launch the browser before the host resumes. In
+        // that case no extra onPause is guaranteed, but Q+ can inspect the actual stack.
+        if (browserOpened && (leftForBrowser || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)) {
+            emptyHostCheck = lifecycleScope.launch {
+                if (awaitEmptyHost(::isEmptyHost)) hideHost()
+            }
         }
     }
 
@@ -89,6 +90,7 @@ class BookmarkWindowActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        emptyHostCheck?.cancel()
         if (browserOpened) leftForBrowser = true
         super.onPause()
     }
@@ -105,7 +107,7 @@ class BookmarkWindowActivity : ComponentActivity() {
     }
 
     private fun route(incoming: Intent, launchBrowser: Boolean = true) {
-        routingGeneration++
+        emptyHostCheck?.cancel()
         routingJob?.cancel()
         if (launchBrowser) {
             tabSession.reset()
@@ -178,6 +180,19 @@ class BookmarkWindowActivity : ComponentActivity() {
         const val STATE_BROWSER_OPENED = "browserOpened"
         const val STATE_HAS_HOSTED_TAB = "hasHostedTab"
     }
+}
+
+/** The closing tab can still be counted when its host resumes. Require two consecutive
+ * empty samples and stop as soon as the host pauses or starts a new route. */
+internal suspend fun awaitEmptyHost(isEmpty: () -> Boolean): Boolean {
+    var empty = isEmpty()
+    repeat(20) {
+        delay(50)
+        val next = isEmpty()
+        if (empty && next) return true
+        empty = next
+    }
+    return false
 }
 
 /** Retains the browser callback when Android recreates the bookmark host. */

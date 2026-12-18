@@ -8,6 +8,8 @@ import androidx.annotation.OptIn
 import androidx.browser.customtabs.CustomTabsCallback
 import androidx.browser.customtabs.ExperimentalMinimizationCallback
 import java.time.Duration
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +23,23 @@ import org.robolectric.shadows.ShadowAppTask
 @Config(sdk = [34], application = Application::class)
 @OptIn(ExperimentalMinimizationCallback::class)
 class BookmarkTabSessionTest {
+    @Test fun closingTabMayOutliveTheFirstResumeSample() = runTest {
+        var reads = 0
+        assertTrue(awaitEmptyHost { ++reads > 5 })
+        assertFalse(awaitEmptyHost { ++reads % 2 == 0 })
+        assertFalse(awaitEmptyHost { false })
+    }
+
+    @Test fun leavingTheHostCancelsAnOutstandingEmptyCheck() = runTest {
+        var hidden = false
+        val check = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            hidden = awaitEmptyHost { true }
+        }
+        check.cancel()
+        check.join()
+        assertFalse(hidden)
+    }
+
     @Test fun waitsForTheRestoredTabToRejoinItsTask() {
         val session = BookmarkTabSession()
         val task = ShadowAppTask.newInstance()
