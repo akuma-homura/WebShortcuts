@@ -52,6 +52,8 @@ WebShortcuts v1.5.5 使用 Kotlin、Jetpack Compose 和 Material 3 Expressive。
 - `verification-reports`、`device-test-reports`：单元测试、Lint 和设备测试结果。
 - `device-screenshots`：Android 模拟器实际渲染的浅色、深色和编辑页截图，演示数据只存在于测试中。
 
+CI 的 Debug APK 使用 R8 移除未使用的代码和资源，保留调试能力，不混淆类名。本地执行 `./gradlew -PshrinkDebug=true :app:assembleDebug` 可复现该配置。默认本地调试和设备测试保留完整代码，CI 另行安装压缩版验证启动和双版本共存。
+
 安装新版 Debug 时请保留正式版。不同 CI 运行的调试签名可能不同，若无法覆盖旧的 WebShortcuts Debug，请先备份其中的收藏，再仅卸载调试版。早期共用正式包名的调试版不会自动迁移到新包名。
 
 ## 将 APK 发布到版本标签

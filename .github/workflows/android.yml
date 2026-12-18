@@ -47,8 +47,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-      - name: Build debug and release APKs
-        run: ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleRelease
+      - name: Build R8 debug and release APKs
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -PshrinkDebug=true :app:assembleDebug :app:assembleRelease
+          test -s app/build/outputs/mapping/debug/usage.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep '^application-debuggable'
       - name: Verify minimal APK permissions
         run: python3 .github/scripts/verify-permissions.py
       - name: Upload installable debug APK
@@ -148,8 +151,11 @@ jobs:
           # This Kotlin-only project does not use the runner's preinstalled native toolchains.
           sudo rm -rf "${ANDROID_HOME:?}/ndk" "${ANDROID_HOME:?}/cmake"
           df -h /
-      - name: Build both variants and instrumentation APKs before starting the emulator
-        run: ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+      - name: Build R8 APKs and the unminified instrumentation target
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process -PshrinkDebug=true :app:assembleDebug :app:assembleRelease
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/r8-debug.apk"
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Sign a disposable release APK for the side-by-side installation test
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/install-test.jks" -alias install-test \

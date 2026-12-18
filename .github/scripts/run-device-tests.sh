@@ -43,11 +43,14 @@ adb shell am force-stop com.android.chrome
 ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
     -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true :app:connectedDebugAndroidTest
 
-# Install alongside the instrumentation target without replacing it. Verify two launcher entries.
+# Exercise the shrunk APK with the same debug key after instrumentation has finished.
+adb install -r "$RUNNER_TEMP/r8-debug.apk"
 adb install "$RUNNER_TEMP/install-test.apk"
 for package in "$debug_id" "$release_id"; do
     adb shell pm path "$package" | grep '^package:'
     adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
         -c android.intent.category.LAUNCHER -p "$package" | grep -F "$package/"
 done
+adb shell am start -W -S -n "$debug_id/$release_id.MainActivity" | grep 'Status: ok'
+adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -F "$debug_id/"
 echo "Verified side-by-side installation of $debug_id and $release_id"

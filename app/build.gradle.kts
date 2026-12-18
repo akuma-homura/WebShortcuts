@@ -18,6 +18,12 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // Shrink the CI download while keeping local debugging and instrumentation unchanged.
+            if (providers.gradleProperty("shrinkDebug").orNull == "true") {
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            }
         }
         release {
             isMinifyEnabled = true
