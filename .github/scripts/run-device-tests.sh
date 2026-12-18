@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+release_id=io.github.homura251.webshortcuts
+debug_id="$release_id.debug"
+
 # Capture before emulator-runner shuts the device down, including when a test fails.
 collect_screenshots() {
     mkdir -p device-screenshots
-    adb pull /sdcard/Android/data/io.github.homura251.webshortcuts/files/screenshots/. device-screenshots/ || true
+    adb pull "/sdcard/Android/data/$debug_id/files/screenshots/." device-screenshots/ || true
     adb shell am clear-debug-app || true
     adb shell rm -f /data/local/tmp/chrome-command-line || true
 }
@@ -39,3 +42,12 @@ adb shell am force-stop com.android.chrome
 # UTP otherwise uninstalls the app (and its external files) before the EXIT trap can pull them.
 ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
     -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true :app:connectedDebugAndroidTest
+
+# Install alongside the instrumentation target without replacing it. Verify two launcher entries.
+adb install "$RUNNER_TEMP/install-test.apk"
+for package in "$debug_id" "$release_id"; do
+    adb shell pm path "$package" | grep '^package:'
+    adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
+        -c android.intent.category.LAUNCHER -p "$package" | grep -F "$package/"
+done
+echo "Verified side-by-side installation of $debug_id and $release_id"

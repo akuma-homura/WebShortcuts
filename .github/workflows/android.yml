@@ -148,14 +148,20 @@ jobs:
           # This Kotlin-only project does not use the runner's preinstalled native toolchains.
           sudo rm -rf "${ANDROID_HOME:?}/ndk" "${ANDROID_HOME:?}/cmake"
           df -h /
-      - name: Build app and instrumentation APKs before starting the emulator
-        run: ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Build both variants and instrumentation APKs before starting the emulator
+        run: ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+      - name: Sign a disposable release APK for the side-by-side installation test
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/install-test.jks" -alias install-test \
+            -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 2 -dname "CN=CI Install Test"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/install-test.jks" \
+            --ks-pass pass:android --out "$RUNNER_TEMP/install-test.apk" app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run device tests
+      - name: Run device tests and verify Debug and Release coexist
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

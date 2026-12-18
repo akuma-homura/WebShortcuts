@@ -16,6 +16,9 @@ android {
         testInstrumentationRunner = "io.github.homura251.webshortcuts.shortcuts.WindowTestRunner"
     }
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

@@ -46,13 +46,13 @@ WebShortcuts v1.5.5 使用 Kotlin、Jetpack Compose 和 Material 3 Expressive。
 
 打开仓库的 **Actions → Android CI → 成功的运行记录 → Artifacts**，点击 APK 文件名即可直接下载。
 
-- `app-debug.apk`：可直接侧载安装，适合功能体验。
+- `app-debug.apk` 显示为 **WebShortcuts Debug**（`io.github.homura251.webshortcuts.debug`），可与正式版（`io.github.homura251.webshortcuts`）同时安装。两版的收藏、设置和桌面入口相互独立，复制数据可用 ZIP 导出和恢复。
 - `app-release.apk`：由固定正式密钥签名的 R8 发布包，供日常安装和覆盖升级。仓库配置签名密钥后生成。
 - `app-release-unsigned.apk`：启用 R8 的未签名发布包，供自行签名。
 - `verification-reports`、`device-test-reports`：单元测试、Lint 和设备测试结果。
 - `device-screenshots`：Android 模拟器实际渲染的浅色、深色和编辑页截图，演示数据只存在于测试中。
 
-每个构建的 debug 签名由 CI 环境生成，跨运行安装时可能需要先卸载旧 debug 包。卸载会删除本地收藏；正式长期使用请维护固定的发布签名。发布签名和密钥不会写入仓库。
+安装新版 Debug 时请保留正式版。不同 CI 运行的调试签名可能不同，若无法覆盖旧的 WebShortcuts Debug，请先备份其中的收藏，再仅卸载调试版。早期共用正式包名的调试版不会自动迁移到新包名。
 
 ## 将 APK 发布到版本标签
 

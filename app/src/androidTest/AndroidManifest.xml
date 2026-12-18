@@ -23,7 +23,7 @@
         </service>
         <provider
             android:name="io.github.homura251.webshortcuts.transfer.TransferFixtureProvider"
-            android:authorities="io.github.homura251.webshortcuts.test.transfer"
+            android:authorities="${applicationId}.transfer"
             android:exported="true" />
     </application>
 </manifest>

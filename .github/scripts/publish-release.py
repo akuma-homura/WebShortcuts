@@ -237,7 +237,7 @@ def test_counts(directory):
     return counts
 
 
-def verify_apk_metadata(apk_path: Path, expected_tag: str, expected_commit: str | None, tools: Path):
+def verify_apk_metadata(apk_path: Path, expected_tag: str, expected_commit: str | None, tools: Path, *, debug=False):
     if expected_commit is not None:
         with zipfile.ZipFile(apk_path) as apk:
             embedded = apk.read('META-INF/version-control-info.textproto').decode()
@@ -246,7 +246,8 @@ def verify_apk_metadata(apk_path: Path, expected_tag: str, expected_commit: str 
     badging = command(tool_binary(tools, 'aapt'), 'dump', 'badging', str(apk_path))
     version = re.search(r"versionName='([^']+)'", badging).group(1)
     version_code = int(re.search(r"versionCode='(\d+)'", badging).group(1))
-    if version != expected_tag.removeprefix('v') or "name='io.github.homura251.webshortcuts'" not in badging:
+    expected_id = 'io.github.homura251.webshortcuts' + ('.debug' if debug else '')
+    if version != expected_tag.removeprefix('v') or not badging.startswith(f"package: name='{expected_id}'"):
         raise ValueError(f'APK package/version does not match the requested release: {apk_path.name}')
     return version, version_code
 
@@ -271,7 +272,7 @@ def package():
 
     for mode, path in paths.items():
         expected_commit = value['commit'] if mode == 'release-unsigned' else None
-        version, version_code = verify_apk_metadata(path, value['tag'], expected_commit, tools)
+        version, version_code = verify_apk_metadata(path, value['tag'], expected_commit, tools, debug=mode == 'debug')
         name = f'{prefix}-{mode}.apk'
         shutil.copyfile(path, output / name)
         value['apks'].append({
@@ -319,17 +320,17 @@ def package():
     if signed_name:
         download_section = (
             f"- **正式签名发布版（推荐日常安装）**：`{signed_name}`，启用 R8 优化并使用仓库正式发布密钥签名（证书 SHA-256：`{release_cert_sha256[:16]}…`），后续正式版本可直接覆盖升级。\n"
-            f"- **CI 测试版**：`{debug_name}`，使用临时 CI 测试签名，仅供调试排查。\n"
+            f"- **WebShortcuts Debug** 可与正式版共存，数据独立。`{debug_name}` 使用临时 CI 签名。\n"
             f"- `release-unsigned.apk`：R8 未签名产物。\n"
             f"- `SHA256SUMS.txt` 与 `BUILD-INFO.json`：完整 SHA-256 校验值、签名指纹与构建溯源记录。\n\n"
             "若此前安装过早期未正式签名的 CI 测试包，首次切换到正式签名发布版前请先在应用内导出完整 ZIP 备份，卸载旧测试包后安装正式版并恢复备份。"
         )
     else:
         download_section = (
-            f"- **直接安装（CI 测试版）**：`{debug_name}`，由 GitHub Actions 构建并使用 CI 测试签名。\n"
+            f"- **WebShortcuts Debug** 可与正式版共存，数据独立。`{debug_name}` 使用临时 CI 签名。\n"
             f"- `release-unsigned.apk`：R8 未签名包，需要自行正式签名。\n"
             f"- `SHA256SUMS.txt` 与 `BUILD-INFO.json`：实际文件校验值、来源提交及验证记录。\n\n"
-            "CI 测试签名与此前本地交付包不同。更换签名前，请先在旧版导出 ZIP 备份，再卸载旧版安装；如签名相同可直接覆盖安装。"
+            "不同 CI 构建的调试签名可能不同。若无法覆盖安装，请先导出调试版 ZIP 备份，再仅卸载旧的 WebShortcuts Debug。"
         )
 
     notes = (

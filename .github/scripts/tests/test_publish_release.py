@@ -27,6 +27,16 @@ class PublicationGuardsTest(unittest.TestCase):
     def test_successful_exact_commit_build_is_accepted(self):
         publisher.validate_run(self.run, self.repo, self.sha)
 
+    def test_debug_and_release_have_distinct_package_ids(self):
+        for debug, suffix in ((False, ''), (True, '.debug')):
+            package = 'io.github.homura251.webshortcuts' + suffix
+            metadata = f"package: name='{package}' versionCode='25' versionName='1.5.5'"
+            with self.subTest(package=package), patch.object(publisher, 'command', return_value=metadata):
+                args = (Path('app.apk'), 'v1.5.5', None, Path('/sdk/build-tools'))
+                self.assertEqual(('1.5.5', 25), publisher.verify_apk_metadata(*args, debug=debug))
+                with self.assertRaisesRegex(ValueError, 'package/version'):
+                    publisher.verify_apk_metadata(*args, debug=not debug)
+
     def test_another_commit_cannot_be_released_under_this_tag(self):
         with self.assertRaisesRegex(ValueError, 'does not match'):
             publisher.validate_run(self.run, self.repo, 'b' * 40)

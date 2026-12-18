@@ -23,7 +23,9 @@ public class WindowBrowserFixture extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (!focused) return;
-        sendBroadcast(new Intent(ACTION_RESUMED).setPackage("io.github.homura251.webshortcuts")
+        // The fixture runs in the separate <target application ID>.test package.
+        String targetPackage = getPackageName().replaceFirst("\\.test$", "");
+        sendBroadcast(new Intent(ACTION_RESUMED).setPackage(targetPackage)
             .putExtra("instanceId", instanceId)
             .putExtra("taskId", getTaskId()).putExtra("url", getIntent().getDataString())
             .putExtra("customTab", getIntent().hasExtra("android.support.customtabs.extra.SESSION")));

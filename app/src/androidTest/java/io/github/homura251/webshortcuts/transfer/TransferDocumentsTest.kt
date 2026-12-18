@@ -124,5 +124,5 @@ class TransferDocumentsTest {
             compose.onAllNodesWithTag("choose_import").fetchSemanticsNodes().isNotEmpty() }
     }
     private fun await(tag: String) { compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() } }
-    private fun uri(name: String) = Uri.parse("content://io.github.homura251.webshortcuts.test.transfer/$name")
+    private fun uri(name: String) = Uri.parse("content://${instrumentation.context.packageName}.transfer/$name")
 }
