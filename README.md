@@ -4,6 +4,14 @@
 
 WebShortcuts v1.5.5 使用 Kotlin、Jetpack Compose 和 Material 3 Expressive。支持 Android 8.0（API 26）及以上，面向 Android 16（API 36）。收藏、图标与导入的本地网页默认保存在设备私有目录，可手动导出到所选文件位置；不包含账号系统、自动云同步或统计 SDK。
 
+## 下载与升级
+
+- [最新正式版](https://github.com/akuma-homura/WebShortcuts/releases/latest) 适合日常使用。下文介绍的是 main 分支，部分功能可能尚未进入正式版。
+- [预发布列表](https://github.com/akuma-homura/WebShortcuts/releases) 中，选择最新的 `main-ci-编号-提交短码`，展开 Assets 下载以 `-release.apk` 结尾的正式签名包。编号对应 Android CI 运行次数，与 PR 编号无关。
+- [Android CI](https://github.com/akuma-homura/WebShortcuts/actions) 提供调试包和测试报告，详见[构建产物](#构建产物)。
+
+升级前建议先导出 ZIP。使用相同签名覆盖升级可保留原有收藏和桌面入口。当前版本可读取旧版列表和 schema 1–6，无法直接读取实验性 PR #25 的 schema 7。旧版应用可能无法恢复新版备份，请保留升级前的副本。
+
 ## 功能
 
 - **网站收藏**：新增、编辑、删除、名称/网址/标签搜索，也可以从浏览器分享网址到 WebShortcuts。
@@ -40,9 +48,7 @@ WebShortcuts v1.5.5 使用 Kotlin、Jetpack Compose 和 Material 3 Expressive。
 
 完整 ZIP 备份保留浏览器选择和离线内容，恢复时重新分配私有文件名。通用浏览器书签 HTML 仅导出在线网址，界面明确显示跳过的本地项目；这与「导入本地网页」是不同操作。
 
-设计规范、实施阶段与验收覆盖见 [Expressive 设计系统](docs/EXPRESSIVE-DESIGN.md)、[v1.5 实施与验证](docs/IMPLEMENTATION-v1.5.md)、[v1.5.5 文件夹模型](docs/FOLDERS-v1.5.5.md) 和 [基于 CI #143 的触控收藏库设计](docs/TOUCH-UNIFIED-CI143.md)。
-
-## 获取 APK
+## 构建产物
 
 打开仓库的 **Actions → Android CI → 成功的运行记录 → Artifacts**，点击 APK 文件名即可直接下载。
 
@@ -129,11 +135,4 @@ app/src/main/java/io/github/homura251/webshortcuts/
   MainViewModel.kt  编辑事务、异步任务与批量刷新协调
 ```
 
-具体要求、边界和验收步骤见：
-
-- [原始 v1.1 PRD](docs/PRD-v1.1.zh-CN.md)
-- [架构与开发说明](docs/ARCHITECTURE.md)
-- [验收清单](docs/ACCEPTANCE.md)
-- [隐私说明](docs/PRIVACY.md)
-
-当前仓库从空工程开始实现，未经过应用商店发布或 OEM 真机验收。请以 Actions 的实际运行结果区分「已有实现」与「已经验证」。
+[开发文档索引](docs/README.md) 汇总了[架构说明](docs/ARCHITECTURE.md)、[文件夹和标签模型](docs/FOLDERS-v1.5.5.md)、[隐私说明](docs/PRIVACY.md)及历次设计和验收记录。桌面图标同步和最近任务行为还受设备系统、启动器与浏览器影响，建议在目标设备上验收。

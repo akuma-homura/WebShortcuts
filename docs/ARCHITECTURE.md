@@ -2,7 +2,7 @@
 
 ## v1.5：Expressive、多浏览器与本地网页
 
-- `BookmarkItem` 用 `sourceType` 区分 WEB、HTML、MHTML，在线记录保存可空的 `browserPackage`；本地记录的 `url` 为空，引用安全的私有 `localFileName` 和展示名。BookmarkCodec schema 5 迁移旧格式而不改变 UUID、标签、排序与图标。
+- `BookmarkItem` 用 `sourceType` 区分 WEB、HTML、MHTML，在线记录保存可空的 `browserPackage`；本地记录的 `url` 为空，引用安全的私有 `localFileName` 和展示名。BookmarkCodec 从 schema 5 开始支持本地网页，迁移旧格式而不改变 UUID、标签、排序与图标。
 - `BrowserCatalog` 查询 HTTPS 处理器和 CCT 服务；`BrowserLauncher` 将 Intent 绑定到用户选择的包。显式选择失败只允许同包普通浏览器回退；自动模式才允许跨浏览器后备。Cookie 始终由浏览器管理。
 - `LocalPageStore` 从 SAF `content://` 读取，在 IO 线程限流复制、验证后原子重命名；每份最多 32 MiB。导入保留私有副本，编辑草稿保存其文件名，取消/替换产生的未引用文件采用受保护的清理策略。删除收藏后立即释放没有其他引用的已保存文件。
 - `LocalPageActivity` 不对外导出；桌面路由和应用入口只传书签 ID，读取当前元数据。HTML 使用仅拦截已选文档的 HTTPS 地址；MHTML 允许原生加载选定私有归档；关闭 JavaScript、内容 URI、通用文件访问与网络请求。链接交给确认对话框，未包含的资源不联网回补。
@@ -15,7 +15,7 @@
 
 `BookmarkItem.id` 是收藏的稳定 ID（新建默认 UUID）。`BookmarkRepository` 使用私有 `bookmarks.json`，通过 Android `AtomicFile` 写入。磁盘提交成功后才发布新的 `StateFlow`，文件损坏时保留原文件并阻止写入，不把读取失败当作空列表。
 
-JSON schemaVersion 为 4，读取兼容旧列表格式和 v1–3 字段；旧数据默认没有标签，读取不改写文件。模型保存图标/私有原图的相对路径、归一化裁切坐标和来源元数据，不把图片写入 JSON 或 SharedPreferences。主应用、透明路由 Activity 使用同一个 Application 容器中的 Repository。
+当前 JSON 的 `schemaVersion` 为 6，兼容旧列表格式与 schema 1–5。v4 引入标签，v5 支持离线网页，v6 引入独立文件夹。读取旧数据时保留原有标签和收藏 UUID，不自动改写文件。模型保存图标/私有原图的相对路径、归一化裁切坐标和来源元数据，不把图片写入 JSON 或 SharedPreferences。主应用、透明路由 Activity 使用同一个 Application 容器中的 Repository。
 
 保存顺序为：规范化输入 → 写入新版本图片 → 原子写入元数据 → 解析最终图标并请求桌面更新 → 清理不再引用的图片。应用级 Mutex 将文件写入、元数据和清理串行化；桌面更新失败不回滚已经保存的收藏。
 
