@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.view.accessibility.AccessibilityNodeInfo
@@ -33,6 +35,7 @@ import android.graphics.Color
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,6 +79,71 @@ class BookmarkWindowsTest {
             .forEach { it.finishAndRemoveTask() }
         scenario?.close()
         setFixtureEnabled(false)
+    }
+
+    @Test fun twoLauncherPositionsOpenTheSameEditedBookmark() = runBlocking {
+        // Only opt in on the disposable CI emulator. Never place icons on a developer's phone.
+        assumeTrue(InstrumentationRegistry.getArguments().getString("testLauncherPins") == "true" &&
+            android.os.Build.HARDWARE == "ranchu")
+        val platform = context.getSystemService(ShortcutManager::class.java)
+        val publisher = application.container.shortcutPublisher
+        val original = BookmarkItem(title = "PinA", url = "https://example.invalid/original",
+            selectedIconSource = IconSourceMode.GENERATED)
+        application.container.repository.save(original)
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        val automation = instrumentation.uiAutomation
+        val main = collection()
+        repeat(2) { index ->
+            await("The app must be in the foreground to request a pin") { main.hasWindowFocus() }
+            assertTrue(publisher.pin(original))
+            await("Launcher should show the system pin confirmation") {
+                val root = automation.rootInActiveWindow ?: return@await false
+                val actions = root.findAccessibilityNodeInfosByViewId("${root.packageName}:id/actions_container")
+                actions.singleOrNull()?.findAccessibilityNodeInfosByText("Add to home screen")
+                    ?.any { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) } == true
+            }
+            await("Launcher must accept pin ${index + 1}") { platform.pinnedShortcuts.size == index + 1 }
+            collection()
+        }
+        val edited = original.copy(title = "PinB", url = "https://example.invalid/edited",
+            browserPackage = instrumentation.context.packageName)
+        application.container.repository.save(edited)
+        assertEquals(ShortcutUpdate.REQUESTED, publisher.update(edited))
+        val pins = platform.pinnedShortcuts
+        assertEquals(2, pins.map { it.id }.distinct().size)
+        assertTrue(pins.all { it.shortLabel.toString() == edited.title })
+
+        var task = -1
+        repeat(2) { index ->
+            home()
+            val icons = launcherIcons(edited.title)
+            if (index == 0) captureScreen("two-launcher-pins.png")
+            opened.clear()
+            assertTrue(icons[index].performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val openedTask = browserTask(edited)
+            if (index == 0) task = openedTask else assertEquals(task, openedTask)
+        }
+    }
+
+    private fun launcherIcons(label: String): List<AccessibilityNodeInfo> {
+        // Launcher3 places new icons on the first non-default workspace page.
+        val display = context.resources.displayMetrics
+        var icons = emptyList<AccessibilityNodeInfo>()
+        var nextSwipe = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        await("Both updated icons should be visible in separate cells") {
+            icons = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)
+                .orEmpty().filter { it.isVisibleToUser && it.isClickable && it.text?.toString() == label }
+                .distinctBy { Rect().apply { it.getBoundsInScreen(this) } }
+                .sortedBy { Rect().apply { it.getBoundsInScreen(this) }.left }
+            if (icons.size == 2) return@await true
+            if (System.nanoTime() >= nextSwipe) {
+                val y = display.heightPixels / 2
+                shell("input swipe ${display.widthPixels * 4 / 5} $y ${display.widthPixels / 5} $y 300")
+                nextSwipe = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            }
+            false
+        }
+        return icons
     }
 
     @Test fun bookmarkCardsAreSeparateReuseTheirIdAndNeverReplaceTheAppLauncher() = runBlocking {
@@ -358,17 +426,21 @@ class BookmarkWindowsTest {
             if (condition()) return
             Thread.sleep(50)
         }
-        val file = File(context.getExternalFilesDir(null), "screenshots/pip-timeout-${System.currentTimeMillis()}.png")
-        file.parentFile!!.mkdirs()
-        instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
-        }
+        captureScreen("window-timeout-${System.currentTimeMillis()}.png")
         val windows = instrumentation.uiAutomation.windows.joinToString("\n") {
             "window=${it.id}, pip=${it.isInPictureInPictureMode}, package=${it.root?.packageName}"
         }
         val tasks = manager.appTasks.joinToString("\n") { runCatching { it.taskInfo.toString() }.getOrDefault("task unavailable") }
         fail("$message\n$windows\n$tasks")
+    }
+
+    private fun captureScreen(name: String) {
+        val file = File(context.getExternalFilesDir(null), "screenshots/$name")
+        file.parentFile!!.mkdirs()
+        instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
     }
 
     private fun setFixtureEnabled(enabled: Boolean) {

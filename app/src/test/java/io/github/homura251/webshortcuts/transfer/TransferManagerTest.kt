@@ -263,8 +263,12 @@ class TransferManagerTest {
         container.repository.save(removed)
         val platform = context.getSystemService(ShortcutManager::class.java)
         Shadows.shadowOf(platform).setIsRequestPinShortcutSupported(true)
-        assertTrue(container.shortcutPublisher.pin(original))
-        assertTrue(container.shortcutPublisher.pin(removed))
+        repeat(2) { assertTrue(container.shortcutPublisher.pin(original.copy(title = "Stale"))) }
+        val retainedIds = platform.pinnedShortcuts.map { it.id }.toSet()
+        repeat(2) { assertTrue(container.shortcutPublisher.pin(removed)) }
+        val removedIds = platform.pinnedShortcuts.map { it.id }.toSet() - retainedIds
+        assertEquals(2, retainedIds.size)
+        assertEquals(2, removedIds.size)
         container.shortcutPublisher.disable(original.id)
         val token = token()
         manager.prepareImport(Uri.fromFile(backup), token) {}
@@ -272,9 +276,9 @@ class TransferManagerTest {
         val pinned = platform.pinnedShortcuts.associateBy { it.id }
         // Robolectric 4.15 tracks disabled IDs separately; ShortcutInfo.isEnabled is not updated.
         val disabled = disabledPinnedIds()
-        assertFalse(original.id in disabled)
-        assertTrue(removed.id in disabled)
-        assertEquals(original.title, pinned.getValue(original.id).shortLabel.toString())
+        assertEquals(removedIds, disabled)
+        assertEquals(retainedIds + removedIds, pinned.keys)
+        retainedIds.forEach { assertEquals(original.title, pinned.getValue(it).shortLabel.toString()) }
     }
 
     @Test fun unchangedMergeDoesNotReenableOrRewriteExistingDesktopEntries() = runBlocking {
@@ -282,13 +286,14 @@ class TransferManagerTest {
         val backup = backup()
         Shadows.shadowOf(context.getSystemService(ShortcutManager::class.java)).setIsRequestPinShortcutSupported(true)
         assertTrue(container.shortcutPublisher.pin(original))
+        val pinId = context.getSystemService(ShortcutManager::class.java).pinnedShortcuts.single().id
         container.shortcutPublisher.disable(original.id)
         val token = token()
         manager.prepareImport(Uri.fromFile(backup), token) {}
         val result = manager.commitImport(token, ImportMode.MERGE, false) {}
         assertEquals(0, result.imported)
         assertEquals(original, container.repository.find(original.id))
-        assertTrue(original.id in disabledPinnedIds())
+        assertTrue(pinId in disabledPinnedIds())
     }
 
     @Test fun aLegacyWebpFilenameWithValidPngContentStillSurvivesBackup() = runBlocking {

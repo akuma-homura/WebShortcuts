@@ -134,6 +134,7 @@ class TagTransferTest {
         repo.replaceAll(LibrarySnapshot(listOf(item), listOf(localTag)))
         Shadows.shadowOf(context.getSystemService(ShortcutManager::class.java)).setIsRequestPinShortcutSupported(true)
         assertTrue(container.shortcutPublisher.pin(item))
+        val pinId = context.getSystemService(ShortcutManager::class.java).pinnedShortcuts.single().id
         container.shortcutPublisher.disable(item.id)
         val added = BookmarkTag("new", "Extra")
         val backup = archive(LibrarySnapshot(listOf(item.copy(tagIds = setOf(added.id))), listOf(added)))
@@ -142,7 +143,7 @@ class TagTransferTest {
         manager.commitImport(t, ImportMode.MERGE, false) {}
         val disabled = ReflectionHelpers.getStaticField<Map<String, android.content.pm.ShortcutInfo>>(
             ShadowShortcutManager::class.java, "disabledPinnedShortcuts")
-        assertTrue(item.id in disabled)
+        assertTrue(pinId in disabled)
         assertEquals(7, repo.find(item.id)!!.imageVersion)
     }
 

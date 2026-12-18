@@ -251,7 +251,7 @@ class RefreshViewModelTest {
         val shortcuts = application.getSystemService(ShortcutManager::class.java)
         Shadows.shadowOf(shortcuts).setIsRequestPinShortcutSupported(true)
         assertTrue(application.container.shortcutPublisher.pin(original))
-        assertTrue(application.container.shortcutPublisher.isPinned(original.id))
+        assertEquals(1, shortcuts.pinnedShortcuts.size)
         val vm = createViewModel()
         vm.refresh(original)
         withTimeout(5_000) { vm.state.first { original.id in it.refreshMessages && original.id !in it.refreshingIds } }

@@ -39,8 +39,14 @@ if [[ "$chrome_ready" != true ]]; then
 fi
 adb shell am force-stop com.android.chrome
 
+# Capture the actual device configuration alongside the desktop and PiP screenshots.
+adb shell getprop ro.build.version.release
+adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
+adb shell dumpsys package com.android.chrome | grep 'versionName='
+
 # UTP otherwise uninstalls the app (and its external files) before the EXIT trap can pull them.
 ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
+    -Pandroid.testInstrumentationRunnerArguments.testLauncherPins=true \
     -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true :app:connectedDebugAndroidTest
 
 # Exercise the shrunk APK with the same debug key after instrumentation has finished.

@@ -10,6 +10,7 @@ import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.nextImageVersion
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.shortcuts.BrowserCatalog
+import io.github.homura251.webshortcuts.shortcuts.ShortcutUpdate
 import io.github.homura251.webshortcuts.ui.SourceFilter
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.UrlNormalizer
@@ -1188,8 +1189,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
         } == true && pendingAuto == null && pendingCustom == null && pendingOriginal == null
         viewModelScope.launch {
             var saved = false
-            var wasPinned = false
-            var synced = false
+            var sync = ShortcutUpdate.PENDING
             var backgroundFetch: BookmarkItem? = null
             try {
                 container.mutationMutex.withLock {
@@ -1203,7 +1203,6 @@ class MainViewModel(application: Application, private val savedState: SavedState
                                 updatedAt = System.currentTimeMillis()), changes, editor.newFolder)
                         } else repository.applyTags(setOf(editor.id), changes)
                         saved = true
-                        synced = true
                         return@withLock
                     }
                     val version = nextImageVersion(previous?.imageVersion ?: 0)
@@ -1234,8 +1233,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
                     val committed = repository.save(item, changes, editor.newFolder)
                     saved = true
                     if (continueAutomaticFetch && committed.autoImagePath == null) backgroundFetch = committed
-                    wasPinned = container.shortcutPublisher.isPinned(committed.id)
-                    synced = if (wasPinned) try { container.shortcutPublisher.update(committed) } catch (error: Exception) { rethrowCancellation(error); false } else true
+                    sync = container.shortcutPublisher.update(committed)
                     cleanUnusedIcons()
                 }
             } catch (error: Exception) {
@@ -1249,8 +1247,8 @@ class MainViewModel(application: Application, private val savedState: SavedState
             notify(when {
                 filingOnly -> if (editor.folderChanged) "收藏已保存" else "标签已保存"
                 backgroundFetch != null -> "已保存，正在继续获取网站图标"
-                !synced -> "已保存；桌面更新暂未完成，可在收藏菜单中重试"
-                wasPinned -> "已保存并请求更新桌面快捷方式"
+                sync == ShortcutUpdate.PENDING -> "已保存；桌面更新暂未完成，可在收藏菜单中重试"
+                sync == ShortcutUpdate.REQUESTED -> "已保存并请求更新桌面快捷方式"
                 else -> "已保存，可在收藏菜单中添加到桌面"
             })
             // Save is immediate. A late AUTO image still goes through refreshOne's mode/URL/version
@@ -1267,7 +1265,7 @@ class MainViewModel(application: Application, private val savedState: SavedState
                 container.mutationMutex.withLock {
                     container.transferGate.requireWritable(collectionEpoch)
                     repository.delete(item.id)
-                    try { container.shortcutPublisher.disable(item.id) } catch (error: Exception) { rethrowCancellation(error) }
+                    container.shortcutPublisher.disable(item.id)
                     item.localFileName?.let { file ->
                         if (repository.bookmarks.value.none { it.localFileName == file } && mutableState.value.editor?.localFileName != file)
                             container.localPageStore.delete(file)
@@ -1298,15 +1296,15 @@ class MainViewModel(application: Application, private val savedState: SavedState
         if (transferBlocked()) return
         viewModelScope.launch {
             try {
-                if (!container.shortcutPublisher.isPinned(item.id)) {
-                    notify("请先将这个网站添加到桌面")
-                    return@launch
-                }
                 val updated = container.mutationMutex.withLock {
                     container.transferGate.requireWritable(collectionEpoch)
-                    repository.find(item.id)?.let { container.shortcutPublisher.update(it) } ?: false
+                    repository.find(item.id)?.let { container.shortcutPublisher.update(it) } ?: ShortcutUpdate.NOT_PINNED
                 }
-                notify(if (updated) "已请求更新桌面快捷方式，实际刷新时间取决于桌面启动器" else "系统暂未接受更新，请稍后重试")
+                notify(when (updated) {
+                    ShortcutUpdate.NOT_PINNED -> "请先将这个网站添加到桌面"
+                    ShortcutUpdate.REQUESTED -> "已请求更新桌面快捷方式，实际刷新时间取决于桌面启动器"
+                    ShortcutUpdate.PENDING -> "系统暂未接受更新，请稍后重试"
+                })
             } catch (error: Exception) { rethrowCancellation(error); notify("桌面更新失败，请稍后重试") }
         }
     }
@@ -1388,11 +1386,11 @@ class MainViewModel(application: Application, private val savedState: SavedState
                 // A saved image is already a successful refresh, even if its launcher update
                 // is rate-limited or rejected. Do not report it as a failed download.
                 outcome = RefreshResult.UPDATED
-                val sync = try {
-                    if (!container.shortcutPublisher.isPinned(updated.id)) RefreshResult.UPDATED
-                    else if (container.shortcutPublisher.update(updated)) RefreshResult.SYNC_REQUESTED
-                    else RefreshResult.SYNC_PENDING
-                } catch (error: Exception) { rethrowCancellation(error); RefreshResult.SYNC_PENDING }
+                val sync = when (container.shortcutPublisher.update(updated)) {
+                    ShortcutUpdate.NOT_PINNED -> RefreshResult.UPDATED
+                    ShortcutUpdate.REQUESTED -> RefreshResult.SYNC_REQUESTED
+                    ShortcutUpdate.PENDING -> RefreshResult.SYNC_PENDING
+                }
                 outcome = sync
                 cleanUnusedIcons()
                 sync
