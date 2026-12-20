@@ -283,6 +283,8 @@ internal fun BookmarkEditor(
 
                         AppBookmarkOrganization(
                             location = state.folderLabel(folderPaths),
+                            placementCount = state.placementCount,
+                            adding = state.placementCount > 1 && state.entryId == null,
                             tags = tags,
                             selectedTagIds = state.tagIds,
                             newTagNames = state.newTagNames,
@@ -351,6 +353,9 @@ internal fun BookmarkEditor(
         if (showFolderPicker) AppFolderPicker(
             title = stringResource(R.string.folder_choose), folders = folders,
             selected = state.folderDestination, forEditor = true,
+            clearLabel = if (state.placementCount > 1) stringResource(
+                if (state.entryId == null) R.string.folder_keep_existing else R.string.unlink_entry
+            ) else null,
             busy = state.saving || state.importingFile,
             onSelect = { destination ->
                 onFolderChange(destination)

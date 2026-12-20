@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.homura251.webshortcuts"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.5.5"
+        versionCode = 26
+        versionName = "1.6.0"
         testInstrumentationRunner = "io.github.homura251.webshortcuts.shortcuts.WindowTestRunner"
     }
     buildTypes {

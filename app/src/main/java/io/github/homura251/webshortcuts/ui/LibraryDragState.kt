@@ -41,6 +41,7 @@ internal abstract class LibraryDragState(val scrollable: ScrollableState) {
     var canStart = false
     var actions = SortActions()
     var haptic: () -> Unit = {}
+    var select: (String) -> Unit = {}
     protected var initialOrder: List<String> = emptyList()
         private set
     private var start = Offset.Zero
@@ -91,7 +92,15 @@ internal abstract class LibraryDragState(val scrollable: ScrollableState) {
     fun finish(released: Boolean) {
         val id = draggedId ?: return
         try {
-            if (released && id in ids && rootPoint() != null) release(id) else actions.cancel()
+            when {
+                !released || id !in ids || rootPoint() == null -> actions.cancel()
+                !moved -> {
+                    // Release the inline reorder lock before entering contextual selection.
+                    actions.cancel()
+                    select(id)
+                }
+                else -> release(id)
+            }
         } finally {
             clear()
         }

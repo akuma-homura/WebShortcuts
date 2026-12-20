@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -29,6 +30,7 @@ import io.github.homura251.webshortcuts.R
 import io.github.homura251.webshortcuts.WebShortcutsApplication
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkRepository
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -54,6 +56,7 @@ class BookmarkLifecycleTest {
     private val originalUrl = "https://example.com/bookmark-$token"
     private val editedUrl = "https://example.net/updated-$token?from=shortcut#entry"
     private var fixtureId: String? = null
+    private var fixtureFolderId: String? = null
 
     @Test
     fun folderRouteSurvivesActivityRecreationAndSystemBackStepsOutOneLevelAtATime() {
@@ -73,6 +76,47 @@ class BookmarkLifecycleTest {
         Espresso.pressBack()
         compose.onNodeWithTag("nav_bookmarks").assertIsSelected()
         compose.onNodeWithTag("bookmark_collection").assertIsDisplayed()
+    }
+
+    @Test
+    fun removingFolderAndDuplicatePlacementsTogetherCanBeUndoneFromTheSnackbar() {
+        val vm = currentViewModel()
+        compose.waitUntil(10_000) { !vm.state.value.loading }
+        val site = BookmarkItem(title = originalTitle, url = originalUrl, selectedIconSource = IconSourceMode.GENERATED)
+        fixtureId = site.id
+        val repo = container.repository
+        val root = runBlocking {
+            container.mutationMutex.withLock {
+                val root = repo.createFolder("Workspace $token")
+                fixtureFolderId = root.id
+                repo.save(site, destination = FolderDestination.New("Child", root.id))
+                repo.addToFolder(listOf(site.id, site.id), FolderDestination.Existing(root.id))
+                root
+            }
+        }
+        val before = repo.library.value
+        val placements = before.entriesIn(root.id)
+        val child = before.folders.single { it.parentId == root.id }
+        compose.waitUntil(10_000) { vm.state.value.entries == before.entries }
+        compose.onNodeWithTag("nav_folders").performClick()
+        compose.onNodeWithTag("folder_index").performScrollToNode(hasTestTag("folder_open_${root.id}"))
+        compose.onNodeWithTag("folder_open_${root.id}").performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.more_options)).performClick()
+        compose.onNodeWithTag("begin_selection").performClick()
+        compose.onNodeWithTag("select_all_bookmarks").performClick()
+        assertEquals(setOf(SelectionKey.Folder(child.id), SelectionKey.Entry(placements[0].entryId),
+            SelectionKey.Entry(placements[1].entryId)), vm.state.value.selection)
+        compose.onNodeWithTag("batch_delete_folders").performClick()
+        compose.onNodeWithTag("confirm_library_removal").performClick()
+        compose.waitUntil(10_000) {
+            !vm.state.value.selectionMode && !vm.state.value.folderSaving &&
+                repo.library.value.unfiled().any { it.id == site.id }
+        }
+        assertTrue(child !in repo.library.value.folders)
+        compose.onNodeWithText(context.getString(R.string.touch_undo)).assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { !vm.state.value.folderSaving && repo.library.value == before }
+        val reopened = runBlocking { BookmarkRepository(context).librarySnapshot() }
+        assertEquals(before, reopened)
     }
 
     @Test
@@ -143,7 +187,7 @@ class BookmarkLifecycleTest {
         compose.onNodeWithText(context.getString(R.string.delete_bookmark)).performClick()
         compose.onNodeWithText(context.getString(R.string.delete_title, editedTitle)).assertIsDisplayed()
         assertNotNull("Showing confirmation must not delete a bookmark", persisted(created.id))
-        compose.onNodeWithText(context.getString(R.string.delete)).performClick()
+        compose.onNodeWithText(context.getString(R.string.delete_permanently)).performClick()
         compose.waitUntil(timeoutMillis = 10_000) {
             container.repository.bookmarks.value.none { it.id == created.id }
         }
@@ -173,6 +217,11 @@ class BookmarkLifecycleTest {
                         (it.title == editedTitle && it.url == editedUrl)
                 }.map { it.id }
                 ownIds.forEach { container.repository.delete(it) }
+                fixtureFolderId?.let { id ->
+                    if (container.repository.library.value.folders.any { it.id == id }) {
+                        container.repository.remove(setOf(id), emptySet())
+                    }
+                }
             }
         }
     }

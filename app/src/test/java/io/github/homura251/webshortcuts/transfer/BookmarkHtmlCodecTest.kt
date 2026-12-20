@@ -3,7 +3,10 @@ package io.github.homura251.webshortcuts.transfer
 import io.github.homura251.webshortcuts.data.BookmarkCodec
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderEntry
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibraryFolders
+import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import java.nio.charset.Charset
 import org.junit.Assert.*
 import org.junit.Test
@@ -25,7 +28,10 @@ class BookmarkHtmlCodecTest {
         assertTrue(result.items.all { it.autoImagePath == null && it.lastFetchedAt == null })
         assertEquals(listOf("Folder"), result.folders.map { it.name })
         assertTrue(result.tags.isEmpty())
-        assertTrue(result.items.all { it.tagIds.isEmpty() && it.folderId == result.folders.single().id })
+        assertTrue(result.items.all { it.tagIds.isEmpty() })
+        assertEquals(listOf(0, 1, 2), result.entries.map { it.position })
+        assertEquals(listOf(result.items[0].id, result.items[0].id, result.items[1].id), result.entries.map { it.bookmarkId })
+        assertTrue(result.entries.all { it.folderId == result.folders.single().id })
     }
 
     @Test fun nestedFolderPathsSurviveOmittedDtClosingTagsWithoutLeakingToSiblings() {
@@ -61,7 +67,7 @@ class BookmarkHtmlCodecTest {
         assertEquals("root.test", folderPath(result, "Root"))
     }
 
-    @Test fun duplicateUrlsPreserveTheFirstValidBookmarkAndItsSingleFolder() {
+    @Test fun duplicateUrlsPreserveTheFirstValidBookmarkAndEveryPlacement() {
         val result = parse("""
             <DT><H3>Work</H3><DL><DT><A HREF='https://example.com/' ADD_DATE='7'>First</A></DL>
             <DT><H3>Reference</H3><DL><DT><A HREF='HTTPS://EXAMPLE.COM:443'>Other title</A></DL>
@@ -73,7 +79,11 @@ class BookmarkHtmlCodecTest {
         assertEquals("First", result.items.single().title)
         assertEquals(7000, result.items.single().createdAt)
         assertEquals("Work", folderPath(result, "First"))
-        assertEquals(1, result.folders.size)
+        assertEquals(listOf("Work", "Reference", "example.com"), result.folders.map { it.name })
+        assertEquals(listOf("Work", "Reference", "Work", "example.com"),
+            result.entries.map { LibraryFolders.path(result.folders, it.folderId) })
+        assertEquals(listOf(0, 0, 1, 0), result.entries.map { it.position })
+        assertEquals(4, result.entries.map { it.entryId }.distinct().size)
     }
 
     @Test fun rootLinksUseNormalizedHostsWithSubdomainsAndPrivateAddressesPreserved() {
@@ -98,7 +108,7 @@ class BookmarkHtmlCodecTest {
         assertEquals(7, result.folders.size)
     }
 
-    @Test fun emptyAndInvalidOnlyFoldersAreSkippedAndBlankFolderUsesItsParent() {
+    @Test fun emptyAndInvalidOnlyFoldersSurviveAndBlankFolderUsesItsParent() {
         val result = parse("""
             <DT><H3>Empty</H3><DL></DL>
             <DT><H3>Invalid</H3><DL><DT><A HREF='javascript:alert(1)'>Invalid</A></DL>
@@ -106,18 +116,19 @@ class BookmarkHtmlCodecTest {
               <DT><A HREF='https://good.test/'>Good</A></DL></DL>
         """)
         assertEquals(1, result.invalidCount)
-        assertEquals(listOf("Parent"), result.folders.map { it.name })
+        assertEquals(listOf("Empty", "Invalid", "Parent"), result.folders.map { it.name })
         assertEquals("Parent", folderPath(result, "Good"))
     }
 
-    @Test fun duplicateUrlsDoNotCreateThousandsOfFolders() {
+    @Test fun duplicateUrlsKeepAllPathsForCapacityChecksWithoutDuplicatingMetadata() {
         val result = parse((0..2000).joinToString("") {
             "<DT><H3>Group $it</H3><DL><DT><A HREF='https://example.com/'>Site</A></DL>"
         })
         assertEquals(1, result.items.size)
         assertEquals(2000, result.duplicateCount)
-        assertEquals("Group 0", result.folders.single().name)
-        assertEquals(result.folders.single().id, result.items.single().folderId)
+        assertEquals(2001, result.folders.size)
+        assertEquals(result.folders.map { it.id }, result.entries.map { it.folderId })
+        assertTrue(result.entries.all { it.bookmarkId == result.items.single().id })
         assertTrue(result.items.single().tagIds.isEmpty())
     }
 
@@ -193,8 +204,9 @@ class BookmarkHtmlCodecTest {
     @Test fun htmlExportRoundTripsEscapedRealFoldersWithoutLeakingTags() {
         val parent = BookmarkFolder("p", "Work & <files>")
         val child = BookmarkFolder("c", "Docs", parent.id)
-        val item = BookmarkItem(title = "Child", url = "https://child.test/", folderId = child.id, tagIds = setOf("Hidden"))
-        val bytes = BookmarkHtmlCodec.encode(listOf(item), listOf(child, parent))
+        val item = BookmarkItem(title = "Child", url = "https://child.test/", tagIds = setOf("Hidden"))
+        val bytes = BookmarkHtmlCodec.encode(listOf(item), listOf(child, parent),
+            listOf(FolderEntry("entry", item.id, child.id, 0)))
         val text = bytes.toString(Charsets.UTF_8)
         assertTrue(text.contains("<H3>Work &amp; &lt;files&gt;</H3>"))
         assertFalse(text.contains("Hidden"))
@@ -204,18 +216,109 @@ class BookmarkHtmlCodecTest {
         assertTrue(result.items.single().tagIds.isEmpty())
     }
 
+    @Test fun netscapeExportKeepsOrderedOccurrencesInEachFolderAndOnlyUnfiledSitesAtRoot() {
+        val folders = listOf(BookmarkFolder("p", "Parent"), BookmarkFolder("c", "Child", "p"),
+            BookmarkFolder("empty", "Empty", "p"))
+        val sites = listOf("A", "B", "Root").map { BookmarkItem(it, it, "https://${it.lowercase()}.test/") }
+        val rows = listOf(FolderEntry("1", "A", "p", 2), FolderEntry("2", "B", "p", 1),
+            FolderEntry("3", "A", "p", 0), FolderEntry("4", "A", "c", 0))
+        val html = BookmarkHtmlCodec.encode(sites, folders, rows)
+        val text = html.toString(Charsets.UTF_8)
+        assertTrue(text.startsWith("<!DOCTYPE NETSCAPE-Bookmark-file-1>"))
+        assertEquals(5, Regex("<DT><A HREF=").findAll(text).count())
+        val result = BookmarkHtmlCodec.decode(html)
+        assertEquals(listOf("Parent", "Child", "Empty"), result.folders.map { it.name })
+        fun titles(name: String) = result.entries.filter { it.folderId == result.folders.single { f -> f.name == name }.id }
+            .sortedBy { it.position }.map { row -> result.items.single { it.id == row.bookmarkId }.title }
+        assertEquals(listOf("A", "B", "A"), titles("Parent"))
+        assertEquals(listOf("A"), titles("Child"))
+        assertTrue(titles("Empty").isEmpty())
+        assertEquals("Root", result.items.single { site -> result.entries.none { it.bookmarkId == site.id } }.title)
+    }
+
+    @Test fun chromeToolbarAndDuplicateOrderSurvivePersistenceAndTwoFreshMerges() {
+        val input = checkNotNull(javaClass.getResource("/bookmarks/chrome-duplicates.html")).readBytes()
+        fun merge(library: LibrarySnapshot) = PreparedImport("test", TransferFormat.BOOKMARKS_HTML,
+            BookmarkHtmlCodec.decode(input), emptyMap()).plan(library, ImportMode.MERGE, true, null)
+        val first = merge(LibrarySnapshot()).library
+        val saved = BookmarkCodec.decodeLibrary(BookmarkCodec.encode(first))
+        val again = merge(saved)
+        assertEquals(0, again.addedEntries)
+        assertEquals(first, again.library)
+        assertEquals(listOf("Guide & Docs", "Other"), first.bookmarks.map { it.title })
+        assertEquals(listOf("Bookmarks bar", "Work & 学习", "资料", "Reading"), first.folders.map { it.name })
+        val html = BookmarkHtmlCodec.encode(saved.bookmarks, saved.folders, saved.entries)
+        assertTrue(html.toString(Charsets.UTF_8).contains("<H3 PERSONAL_TOOLBAR_FOLDER=\"true\">Bookmarks bar</H3>"))
+        val restored = BookmarkHtmlCodec.decode(html)
+        val a = restored.items.first().id
+        assertEquals(listOf(a, restored.items.last().id, a, a, a), restored.entries.map { it.bookmarkId })
+        assertEquals(listOf("Work & 学习", "Work & 学习", "Work & 学习", "资料", "Reading"),
+            restored.entries.map { entry -> restored.folders.single { it.id == entry.folderId }.name })
+    }
+
+    @Test fun edgeCanDistinguishSameTitleAndUrlWithoutAlteringVisibleTitlesOrOtherFolders() {
+        val folders = listOf(BookmarkFolder("a", "A"), BookmarkFolder("b", "B"))
+        val item = BookmarkItem("site", "标题".repeat(80), "https://repeat.test/?q=1#here")
+        val entries = List(1000) { FolderEntry("e$it", item.id, "a", it) } + FolderEntry("other", item.id, "b", 0)
+        val bytes = BookmarkHtmlCodec.encode(listOf(item), folders, entries)
+        val text = bytes.toString(Charsets.UTF_8)
+        val labels = Regex("<A [^>]+>(.*?)</A>").findAll(text).map { it.groupValues[1] }.toList()
+        assertEquals(1000, labels.dropLast(1).distinct().size)
+        assertEquals(item.title, labels.first())
+        assertEquals(item.title, labels.last())
+        assertTrue(labels.all { it.trimEnd() == item.title && it.length <= item.title.length + 10 })
+        val restored = BookmarkHtmlCodec.decode(bytes)
+        assertEquals(item.title, restored.items.single().title)
+        assertEquals(item.url, restored.items.single().url)
+        assertEquals(entries.size, restored.entries.size)
+        assertEquals(0, restored.invalidCount)
+    }
+
+    @Test fun toolbarMarkerIsExplicitAndOnlyForAnUnchangedRoot() {
+        val body = "<DT><H3 PERSONAL_TOOLBAR_FOLDER='true'>书签栏</H3><DL>" +
+            "<DT><H3 PERSONAL_TOOLBAR_FOLDER='true'>Nested</H3><DL><DT><A HREF='https://a.test/'>A</A></DL></DL>"
+        val parsed = parse(body)
+        val prepared = PreparedImport("test", TransferFormat.BOOKMARKS_HTML, parsed, emptyMap())
+        fun markerCount(folders: List<BookmarkFolder>) = Regex("PERSONAL_TOOLBAR_FOLDER").findAll(
+            BookmarkHtmlCodec.encode(emptyList(), folders).toString(Charsets.UTF_8)).count()
+        assertEquals(1, markerCount(parsed.folders))
+        assertEquals(0, markerCount(parsed.folders.map { it.copy(name = it.name + " 2") }))
+        assertEquals(0, markerCount(parse(body.replace("true", "false")).folders))
+        val local = LibrarySnapshot(folders = listOf(BookmarkFolder("local", "书签栏")))
+        assertEquals(0, markerCount(prepared.plan(local, ImportMode.MERGE, true, null).folders))
+        assertEquals(0, markerCount(prepared.plan(local, ImportMode.MERGE, true, FolderDestination.Existing("local")).folders))
+    }
+
+    @Test fun exportedLongFolderAbbreviationsAndLiteralSpacingAreStableOnReimport() {
+        val parsed = parse("<DT><H3>${"x".repeat(70)}</H3><DL><DT><A HREF='https://a.test/'>A</A></DL>")
+        val folders = parsed.folders + BookmarkFolder("other", "Work  area")
+        val restored = BookmarkHtmlCodec.decode(BookmarkHtmlCodec.encode(parsed.items, folders, parsed.entries))
+        assertEquals(folders.map { it.name }, restored.folders.map { it.name })
+        assertEquals(1, restored.entries.size)
+    }
+
+    @Test fun exportRefusesUnsafeLinksAndDuplicateCanonicalIdentifiers() {
+        val item = BookmarkItem(title = "Example", url = "https://example.com/")
+        assertThrows(IllegalArgumentException::class.java) {
+            BookmarkHtmlCodec.encode(listOf(item.copy(url = "javascript:alert(1)")))
+        }
+        assertThrows(IllegalArgumentException::class.java) { BookmarkHtmlCodec.encode(listOf(item, item)) }
+    }
+
     @Test fun deepestSupportedFolderTreeRoundTripsWithoutRecursion() {
         val folders = List(LibraryFolders.MAX_FOLDERS) { index ->
             BookmarkFolder("f$index", "Folder $index", if (index == 0) null else "f${index - 1}")
         }
-        val item = BookmarkItem(title = "Deep", url = "https://deep.test/", folderId = folders.last().id)
-        val result = BookmarkHtmlCodec.decode(BookmarkHtmlCodec.encode(listOf(item), folders))
+        val item = BookmarkItem(title = "Deep", url = "https://deep.test/")
+        val result = BookmarkHtmlCodec.decode(BookmarkHtmlCodec.encode(listOf(item), folders,
+            listOf(FolderEntry("last", item.id, folders.last().id, 0))))
         assertEquals(folders.size, result.folders.size)
         assertEquals(LibraryFolders.path(folders, folders.last().id), folderPath(result, "Deep"))
     }
 
     private fun folderPath(result: ParsedImport, title: String): String {
-        val id = requireNotNull(result.items.single { it.title == title }.folderId)
+        val bookmark = result.items.single { it.title == title }
+        val id = result.entries.first { it.bookmarkId == bookmark.id }.folderId
         return LibraryFolders.path(result.folders, id)
     }
 

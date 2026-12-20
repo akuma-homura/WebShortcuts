@@ -1,5 +1,7 @@
 package io.github.homura251.webshortcuts
 
+import android.os.Bundle
+import android.os.Parcel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -9,6 +11,7 @@ import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.FolderSortField
 import io.github.homura251.webshortcuts.data.IconSourceMode
@@ -18,7 +21,9 @@ import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.ui.FolderRoute
 import io.github.homura251.webshortcuts.ui.HomePage
 import io.github.homura251.webshortcuts.ui.OrderTarget
+import io.github.homura251.webshortcuts.ui.SelectionKey
 import io.github.homura251.webshortcuts.ui.SourceFilter
+import io.github.homura251.webshortcuts.ui.rowsIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -61,12 +66,16 @@ class FolderNavigationViewModelTest {
     private val unfiled = FolderRoute()
     private val workTag = TagFilter(setOf("work"))
     private val both = TagFilter(setOf("work", "docs"))
-    private val items = listOf(
+    private val locations = listOf(
         docs to both.ids, unfiled to workTag.ids, docs to emptySet(),
         child to setOf("docs"), work to setOf("docs"), unfiled to both.ids,
-    ).mapIndexed { i, (folder, tagIds) ->
+    )
+    private val entries = locations.mapIndexedNotNull { i, (route, _) ->
+        route.id?.let { FolderEntry("e$i", "item-$i", it, i) }
+    }
+    private val items = locations.mapIndexed { i, (_, tagIds) ->
         BookmarkItem(id = "item-$i", title = "Item $i", url = "https://item$i.test/",
-            selectedIconSource = IconSourceMode.GENERATED, tagIds = tagIds, folderId = folder.id)
+            selectedIconSource = IconSourceMode.GENERATED, tagIds = tagIds)
     }
 
     @Before fun setUp() {
@@ -74,7 +83,7 @@ class FolderNavigationViewModelTest {
         app = ApplicationProvider.getApplicationContext()
         app.filesDir.listFiles()?.forEach { it.deleteRecursively() }
         app.container.sortPreferences.update(LibrarySortPreferences())
-        runBlocking { repo.replaceAll(LibrarySnapshot(items, tags, folders)) }
+        runBlocking { repo.replaceAll(LibrarySnapshot(items, tags, folders, entries)) }
     }
 
     @After fun tearDown() {
@@ -176,20 +185,20 @@ class FolderNavigationViewModelTest {
         vm.save()
         withTimeout(5000) { vm.state.first { it.editor == null } }
         val changed = repo.find(item.id)!!
-        assertEquals(work.id, changed.folderId)
+        assertEquals(work.id, repo.library.value.entries.single { it.bookmarkId == changed.id }.folderId)
         assertEquals(setOf("work"), changed.tagIds)
         assertEquals(item.imageVersion, changed.imageVersion)
         assertEquals(item.url, changed.url)
         assertEquals(items.size, repo.library.value.bookmarks.size)
     }
 
-    @Test fun aDirectMoveCanBeUndoneWithoutChangingTagsOrIdentity() = runBlocking {
+    @Test fun globalDropAddsALocationAndUndoPreservesExistingLocations() = runBlocking {
         val vm = launch()
         val item = items.first()
         vm.moveBookmarkToFolder(item.id, work.id)
         val message = withTimeout(5000) { vm.organizationMessages.first() }
         withTimeout(5000) { vm.state.first { !it.folderSaving } }
-        assertEquals(work.id, repo.find(item.id)!!.folderId)
+        assertEquals(listOf(docs.id, work.id), repo.library.value.entries.filter { it.bookmarkId == item.id }.map { it.folderId })
         vm.undoOrganization(message.token)
         withTimeout(5000) { vm.state.first { !it.folderSaving } }
         assertEquals(item, repo.find(item.id))
@@ -224,7 +233,7 @@ class FolderNavigationViewModelTest {
         val library = repo.library.value
         val committed = library.bookmarks.single()
         assertEquals(id, committed.id)
-        assertEquals(library.folders.single().id, committed.folderId)
+        assertEquals(library.folders.single().id, library.entries.single().folderId)
         assertEquals(setOf(library.tags.single().id), committed.tagIds)
         assertFalse(saved.contains("draft.newFolder"))
         assertFalse(saved.contains("draft.newFolderParent"))
@@ -247,7 +256,7 @@ class FolderNavigationViewModelTest {
         assertEquals(target, vm.state.value.editor!!.folderDestination)
         assertEquals(item, repo.find(item.id))
         store.clear()
-        repo.deleteFolder("work")
+        repo.remove(setOf("work"), emptySet())
         vm = launch(saved)
         assertEquals(target, vm.state.value.editor!!.folderDestination)
         vm.save()
@@ -265,7 +274,8 @@ class FolderNavigationViewModelTest {
         val created = repo.library.value.folders.single { it.name == target.name }
         assertEquals(docs.id, created.parentId)
         val committed = repo.find(item.id)!!
-        assertEquals(latest.copy(folderId = created.id, updatedAt = committed.updatedAt), committed)
+        assertEquals(latest, committed)
+        assertEquals(created.id, repo.library.value.entries.single { it.bookmarkId == item.id }.folderId)
         assertEquals(items.size, repo.library.value.bookmarks.size)
     }
 
@@ -279,10 +289,10 @@ class FolderNavigationViewModelTest {
         assertEquals(firstPrompt, resumedPrompt)
         vm.dismissOrganizationMessage(resumedPrompt.token)
         vm.undoOrganization(resumedPrompt.token)
-        assertEquals(work.id, repo.find(item.id)!!.folderId)
+        assertEquals(listOf(docs.id, work.id), repo.library.value.entries.filter { it.bookmarkId == item.id }.map { it.folderId })
     }
 
-    @Test fun creatingAFolderFromADropMovesTheOriginalAndUndoRemovesOnlyTheUnusedFolder() = runBlocking {
+    @Test fun globalDropCreatesAnAdditionalLocationAndUndoRemovesAnUnusedFolder() = runBlocking {
         val vm = launch()
         val item = items.first()
         vm.createFolderWithBookmark("Reading", work.id, item.id)
@@ -290,7 +300,7 @@ class FolderNavigationViewModelTest {
         withTimeout(5000) { vm.state.first { !it.folderSaving } }
         val created = repo.library.value.folders.first { it.name == "Reading" }
         assertEquals(work.id, created.parentId)
-        assertEquals(created.id, repo.find(item.id)!!.folderId)
+        assertEquals(created.id, repo.library.value.entries.last().folderId)
         assertEquals(HomePage.BOOKMARKS, vm.state.value.page)
         assertNull(vm.state.value.activeFolder)
         assertEquals(items.size, repo.library.value.bookmarks.size)
@@ -309,13 +319,13 @@ class FolderNavigationViewModelTest {
         withTimeout(5000) { vm.state.first { !it.folderSaving && it.folders.any { f -> f.name == "Reading" } } }
         assertEquals(docs, vm.state.value.folder)
         vm.openFolder(child)
-        vm.deleteFolder("docs")
+        repo.remove(setOf("docs"), emptySet())
         withTimeout(5000) { vm.state.first { !it.folderSaving && it.folderIndex } }
         assertEquals(items.map { it.id }, vm.state.value.bookmarks.map { it.id })
         assertEquals(items.map { it.tagIds }, vm.state.value.bookmarks.map { it.tagIds })
         assertEquals(tags, vm.state.value.tags)
         assertEquals(listOf(folders.first()), vm.state.value.folders)
-        assertNull(repo.find("item-3")!!.folderId)
+        assertTrue(items[3] in repo.library.value.unfiled())
         vm.openFolder(docs)
         assertTrue(vm.state.value.folderIndex)
         vm.setPage(HomePage.BOOKMARKS)
@@ -332,7 +342,7 @@ class FolderNavigationViewModelTest {
         withTimeout(5000) { vm.state.first { !it.tagSaving && it.tagFilter == workTag } }
         assertEquals(docs, vm.state.value.activeFolder)
         assertEquals(folders, vm.state.value.folders)
-        assertEquals(items.map { it.folderId }, vm.state.value.bookmarks.map { it.folderId })
+        assertEquals(entries, vm.state.value.entries)
         vm.setPage(HomePage.BOOKMARKS)
         assertEquals(workTag, vm.state.value.tagFilter)
     }
@@ -342,13 +352,13 @@ class FolderNavigationViewModelTest {
         val original = launch(saved)
         original.setPage(HomePage.FOLDERS)
         original.openFolder(docs)
-        original.select(items.first())
+        original.select(SelectionKey.Entry("e0"))
         store.clear()
-        repo.deleteFolder("docs")
+        repo.remove(setOf("docs"), emptySet())
         val vm = launch(saved)
         assertTrue(vm.state.value.folderIndex)
         assertFalse(vm.state.value.selectionMode)
-        assertTrue(vm.state.value.selectedIds.isEmpty())
+        assertTrue(vm.state.value.selection.isEmpty())
         assertNull(vm.state.value.folder)
         vm.openFolder(unfiled)
         vm.add()
@@ -361,14 +371,14 @@ class FolderNavigationViewModelTest {
         val original = launch(saved)
         original.setPage(HomePage.FOLDERS)
         original.openFolder(docs)
-        original.select(items.first())
-        original.selectAll()
+        original.select(SelectionKey.Entry("e0"))
+        original.select(SelectionKey.Entry("e2"))
         original.editBatchTags(remove = true)
         store.clear()
-        repo.moveBookmarks(setOf(items.first().id), work.id)
+        repo.move(emptySet(), setOf("e0"), FolderDestination.Existing("work"))
         val vm = launch(saved)
         assertEquals(docs, vm.state.value.folder)
-        assertEquals(setOf("item-2"), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Entry("e2")), vm.state.value.selection)
         assertEquals(setOf("item-2"), vm.state.value.tagEditor!!.targetIds)
     }
 
@@ -381,16 +391,18 @@ class FolderNavigationViewModelTest {
         fun assertLocked() {
             assertFalse(vm.state.value.canNavigate)
             vm.setPage(HomePage.BOOKMARKS)
-            vm.navigateBack()
             vm.openFolder(work)
             assertTrue(vm.state.value.inFolder)
             assertEquals(docs, vm.state.value.activeFolder)
         }
-        vm.select(items.first())
+        vm.select(SelectionKey.Entry("e0"))
         vm.selectAll()
-        assertEquals(setOf("item-0", "item-2"), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Entry("e0"), SelectionKey.Entry("e2"),
+            SelectionKey.Folder("child"), SelectionKey.Folder("other")), vm.state.value.selection)
         assertLocked()
-        vm.cancelSelection()
+        vm.navigateBack()
+        assertFalse(vm.state.value.selectionMode)
+        assertEquals(docs, vm.state.value.activeFolder)
         vm.setTagFilter(both)
         vm.add()
         assertEquals(docs.id, vm.state.value.editor!!.folderId)
@@ -402,7 +414,7 @@ class FolderNavigationViewModelTest {
         assertLocked()
         vm.dismissTagEditor()
         assertFalse(vm.beginBookmarkDrag(items.map { it.id }))
-        assertTrue(vm.beginBookmarkDrag(listOf("item-0", "item-2")))
+        assertTrue(vm.beginBookmarkDrag(listOf("e0", "e2")))
         assertLocked()
         vm.cancelReorder()
         val lease = app.container.transferGate.begin()!!
@@ -423,22 +435,22 @@ class FolderNavigationViewModelTest {
         vm = launch(saved)
         assertEquals(unfiled, vm.state.value.activeFolder)
         assertFalse(vm.state.value.tagFilter.active)
-        vm.select(items[2]) // Untagged but filed.
+        vm.select(SelectionKey.Bookmark("item-2")) // Untagged but filed.
         assertFalse(vm.state.value.selectionMode)
-        vm.select(items[1])
+        vm.select(SelectionKey.Bookmark("item-1"))
         vm.selectAll()
-        assertEquals(setOf("item-1", "item-5"), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Bookmark("item-1"), SelectionKey.Bookmark("item-5")), vm.state.value.selection)
         vm.cancelSelection()
         vm.setTagFilter(both)
-        vm.select(items[5])
+        vm.select(SelectionKey.Bookmark("item-5"))
         vm.selectAll()
-        assertEquals(setOf("item-5"), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Bookmark("item-5")), vm.state.value.selection)
         vm.cancelSelection()
         vm.setPage(HomePage.BOOKMARKS)
         vm.setTagFilter(TagFilter(untagged = true))
-        vm.select(items[2])
+        vm.select(SelectionKey.Bookmark("item-2"))
         vm.selectAll()
-        assertEquals(setOf("item-2"), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Bookmark("item-2")), vm.state.value.selection)
     }
 
     @Test fun createChildKeepsFailedInputAndOpensOnlyTheCommittedFolder() = runBlocking {
@@ -467,43 +479,164 @@ class FolderNavigationViewModelTest {
         vm.setPage(HomePage.FOLDERS)
         vm.openFolder(docs)
         vm.setTagFilter(both)
-        vm.select(items.first())
-        vm.selectAll()
-        vm.moveSelectedBookmarks("gone")
+        vm.select(SelectionKey.Entry("e0"))
+        vm.moveSelection(FolderDestination.Existing("gone"))
         withTimeout(5000) { vm.state.first { !it.folderSaving && it.folderError != null } }
         assertTrue(vm.state.value.selectionMode)
-        assertEquals(setOf("item-0"), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Entry("e0")), vm.state.value.selection)
         assertEquals(items, repo.library.value.bookmarks)
-        vm.moveSelectedBookmarks(work.id)
+        vm.moveSelection(FolderDestination.Existing("work"))
         withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
         assertNull(vm.state.value.folderError)
-        assertTrue(vm.state.value.selectedIds.isEmpty())
+        assertTrue(vm.state.value.selection.isEmpty())
         assertEquals(docs, vm.state.value.activeFolder)
         assertEquals(both, vm.state.value.tagFilter)
-        assertEquals(work.id, repo.find("item-0")!!.folderId)
+        assertEquals(work.id, repo.library.value.entries.first().folderId)
         assertEquals(both.ids, repo.find("item-0")!!.tagIds)
         assertEquals(items.drop(1), repo.library.value.bookmarks.drop(1))
-        vm.setPage(HomePage.BOOKMARKS)
-        vm.select(items.first())
-        vm.moveSelectedBookmarks(null)
+        vm.openFolder(work)
+        vm.select(SelectionKey.Entry("e0"))
+        vm.removeSelection()
         withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
-        assertNull(repo.find("item-0")!!.folderId)
+        assertTrue(items.first() in repo.library.value.unfiled())
         assertEquals(both.ids, repo.find("item-0")!!.tagIds)
+    }
+
+    @Test fun selectAllIncludesVisibleFoldersAndEntriesAndBackExitsSelectionBeforeNavigating() = runBlocking {
+        val saved = SavedStateHandle()
+        var vm = launch(saved)
+        vm.setPage(HomePage.FOLDERS)
+        vm.beginSelection()
+        vm.selectAll()
+        assertEquals(setOf(SelectionKey.Folder("work"), SelectionKey.Folder("docs")), vm.state.value.selection)
+        vm.navigateBack()
+        assertTrue(vm.state.value.folderIndex)
+        assertTrue(vm.state.value.selection.isEmpty())
+        vm.openFolder(docs)
+        vm.setTagFilter(both)
+        vm.select(SelectionKey.Entry("e0"))
+        vm.selectAll()
+        val mixed = setOf(SelectionKey.Entry("e0"), SelectionKey.Folder("child"), SelectionKey.Folder("other"))
+        assertEquals(mixed, vm.state.value.selection)
+        vm = launch(saved)
+        assertEquals(mixed, vm.state.value.selection)
+        assertFalse(vm.state.value.canNavigate)
+        vm.setPage(HomePage.BOOKMARKS)
+        vm.openFolder(work)
+        vm.editBatchTags(remove = false)
+        assertNull(vm.state.value.tagEditor)
+        assertEquals(docs, vm.state.value.activeFolder)
+        vm.navigateBack()
+        assertTrue(vm.state.value.canNavigate)
+        assertTrue(vm.state.value.selection.isEmpty())
+        assertEquals(docs, vm.state.value.activeFolder)
+        vm.navigateBack()
+        assertTrue(vm.state.value.folderIndex)
+    }
+
+    @Test fun mixedMoveAndSubtreeRemovalEachRestoreEverythingWithOneUndo() = runBlocking {
+        val vm = launch()
+        val original = repo.library.value
+        vm.openFolder(docs)
+        fun selectBoth() {
+            vm.select(SelectionKey.Folder("child"))
+            vm.select(SelectionKey.Entry("e0"))
+        }
+        suspend fun undo(): Long {
+            val message = withTimeout(5000) { vm.organizationMessages.first() }
+            vm.undoOrganization(message.token)
+            withTimeout(5000) { vm.state.first { !it.folderSaving && it.library == original } }
+            return message.token
+        }
+        selectBoth()
+        vm.moveSelection(FolderDestination.Existing("deep"))
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.folderError != null } }
+        assertEquals(2, vm.state.value.selection.size)
+        assertEquals(original, repo.library.value)
+        vm.moveSelection(FolderDestination.Existing("work"))
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
+        assertEquals("work", repo.library.value.folders.single { it.id == "child" }.parentId)
+        assertEquals(listOf("e4", "e0"), repo.library.value.entriesIn("work").map { it.entryId })
+        assertEquals(items, repo.library.value.bookmarks)
+        val firstToken = undo()
+
+        selectBoth()
+        vm.removeSelection()
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
+        assertTrue(repo.library.value.folders.none { it.id in setOf("child", "deep") })
+        assertEquals(listOf(0, 1, 3, 5).map(items::get), repo.library.value.unfiled())
+        vm.undoOrganization(firstToken)
+        assertFalse(vm.state.value.folderSaving)
+        assertTrue(firstToken != undo())
+        assertEquals(original, repo.library.value)
+    }
+
+    @Test fun duplicateCopiesEditOnceShareTagsAndReorderByOccurrenceOnlyWithinOneFolder() = runBlocking {
+        val vm = launch()
+        vm.openFolder(docs)
+        vm.select(SelectionKey.Entry("e0"))
+        vm.addSelection(FolderDestination.Existing("docs"))
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode && it.entries.size == entries.size + 1 } }
+        val copyId = repo.library.value.entriesIn("docs").last().entryId
+        assertTrue("e0" != copyId)
+        vm.select(SelectionKey.Entry(copyId))
+        vm.select(SelectionKey.Entry("e0"))
+        vm.addSelection(FolderDestination.Existing("work"))
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode && it.entries.size == entries.size + 3 } }
+        val workRows = repo.library.value.entriesIn("work")
+        assertEquals(listOf("item-4", "item-0", "item-0"), workRows.map { it.bookmarkId })
+        vm.select(SelectionKey.Entry(copyId))
+        vm.editEntry(copyId)
+        assertFalse(vm.state.value.selectionMode)
+        assertEquals(4, vm.state.value.editor!!.placementCount)
+        assertEquals(copyId, vm.state.value.editor!!.entryId)
+        vm.setTitle("Shared")
+        vm.setBrowser("org.mozilla.firefox")
+        vm.save()
+        withTimeout(5000) { vm.state.first { it.editor == null && it.bookmarks.first().title == "Shared" } }
+        vm.select(SelectionKey.Entry("e0"))
+        vm.select(SelectionKey.Entry(copyId))
+        vm.editBatchTags(remove = true)
+        assertEquals(setOf("item-0"), vm.state.value.tagEditor!!.targetIds)
+        vm.toggleEditorTag("work")
+        vm.applyTagEditor()
+        withTimeout(5000) { vm.state.first { !it.tagSaving && !it.selectionMode && it.bookmarks.first().tagIds == setOf("docs") } }
+        val updated = repo.find("item-0")!!
+        assertEquals("org.mozilla.firefox", updated.browserPackage)
+        assertEquals("Shared", updated.title)
+        assertEquals(listOf(updated, updated), vm.state.value.scope.rowsIn(repo.library.value)
+            .filter { it.item.id == updated.id }.map { it.item })
+
+        vm.setSorting(LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL))
+        assertTrue(vm.beginBookmarkDrag(listOf("e0", "e2", copyId)))
+        vm.moveReorder(copyId, 0)
+        vm.saveReorder()
+        withTimeout(5000) { vm.state.first { it.reorder == null } }
+        assertEquals(listOf(copyId, "e0", "e2"), repo.library.value.entriesIn("docs").map { it.entryId })
+        assertEquals(workRows, repo.library.value.entriesIn("work"))
+        assertEquals(items.map { it.id }, repo.library.value.bookmarks.map { it.id })
+        vm.moveBookmarkToFolder(copyId, null)
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.entries.none { row -> row.entryId == copyId } } }
+        assertFalse(updated in repo.library.value.unfiled())
+        vm.openFolder(work)
+        assertEquals(2, vm.state.value.scope.rowsIn(repo.library.value).count { it.item == updated })
+        vm.setPage(HomePage.BOOKMARKS)
+        assertEquals(1, vm.state.value.scope.rowsIn(repo.library.value).count { it.item == updated })
     }
 
     @Test fun queuedMovesFreezeNavigationAndCannotCrossATransfer() = runBlocking {
         val vm = launch()
         vm.setPage(HomePage.FOLDERS)
         vm.openFolder(docs)
-        vm.select(items.first())
+        vm.select(SelectionKey.Entry("e0"))
         app.container.mutationMutex.lock()
         try {
-            vm.moveSelectedBookmarks(work.id)
+            vm.moveSelection(FolderDestination.Existing("work"))
             vm.cancelSelection()
             vm.selectAll()
             vm.navigateBack()
             assertTrue(vm.state.value.folderSaving)
-            assertEquals(setOf("item-0"), vm.state.value.selectedIds)
+            assertEquals(setOf(SelectionKey.Entry("e0")), vm.state.value.selection)
             assertEquals(docs, vm.state.value.activeFolder)
             val lease = app.container.transferGate.begin()!!
             app.container.transferGate.end(lease)
@@ -530,7 +663,7 @@ class FolderNavigationViewModelTest {
         assertEquals(both.ids, editor.tagIds)
         vm.save()
         withTimeout(5000) { vm.state.first { it.editor == null } }
-        assertEquals(child.id, repo.find(editor.id)!!.folderId)
+        assertEquals(child.id, repo.library.value.entries.single { it.bookmarkId == editor.id }.folderId)
         assertEquals(both.ids, repo.find(editor.id)!!.tagIds)
         assertFalse(saved.contains("draft.folder"))
         vm.setPage(HomePage.BOOKMARKS)
@@ -552,7 +685,7 @@ class FolderNavigationViewModelTest {
         vm.save()
         withTimeout(5000) { vm.state.first { it.editor == null } }
         val result = repo.find(item.id)!!
-        assertNull(result.folderId)
+        assertTrue(result in repo.library.value.unfiled())
         assertEquals(workTag.ids, result.tagIds)
         assertEquals(item.imageVersion, result.imageVersion)
     }
@@ -566,18 +699,18 @@ class FolderNavigationViewModelTest {
         store.clear()
         saved.remove<String>("draft.folder")
         saved.remove<Boolean>("draft.folderChanged")
-        repo.moveBookmarks(setOf(item.id), work.id)
+        repo.move(emptySet(), setOf("e0"), FolderDestination.Existing("work"))
         vm = launch(saved)
         assertEquals(work.id, vm.state.value.editor!!.folderId)
-        repo.moveBookmarks(setOf(item.id), child.id)
+        repo.move(emptySet(), setOf("e0"), FolderDestination.Existing("child"))
         vm.save()
         withTimeout(5000) { vm.state.first { it.editor == null } }
         val updated = repo.find(item.id)!!
         assertEquals("Changed", updated.title)
-        assertEquals(child.id, updated.folderId)
+        assertEquals(child.id, repo.library.value.entries.single { it.bookmarkId == updated.id }.folderId)
         vm.edit(updated)
         vm.setEditorFolder(work.id)
-        repo.deleteFolder("work")
+        repo.remove(setOf("work"), emptySet())
         withTimeout(5000) { vm.state.first { it.editor?.folderId == child.id } }
         vm = launch(saved)
         assertEquals(child.id, vm.state.value.editor!!.folderId)
@@ -615,10 +748,10 @@ class FolderNavigationViewModelTest {
         vm.openFolder(docs)
         vm.setSorting(LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL))
         vm.beginReorder(OrderTarget.BOOKMARKS)
-        assertEquals(listOf("item-0", "item-2"), vm.state.value.reorder!!.orderedIds)
-        vm.moveReorder("item-2", 0)
+        assertEquals(listOf("e0", "e2"), vm.state.value.reorder!!.orderedIds)
+        vm.moveReorder("e2", 0)
         store.clear()
-        repo.moveBookmarks(setOf("item-2"), work.id)
+        repo.move(emptySet(), setOf("e2"), FolderDestination.Existing("work"))
         vm = launch(saved)
         assertEquals(docs, vm.state.value.activeFolder)
         assertNull(vm.state.value.reorder)
@@ -643,6 +776,40 @@ class FolderNavigationViewModelTest {
         withTimeout(5000) { vm.state.first { it.reorder == null } }
         assertEquals(listOf("b", "hidden", "c", "a", "parent"), repo.library.value.folders.map { it.id })
         assertEquals(mixed.associate { it.id to it.parentId }, repo.library.value.folders.associate { it.id to it.parentId })
+    }
+
+    @Test fun thousandsOfPlacementsRestoreSelectionAndOrderWithoutParcelingTheirUuids() = runBlocking {
+        val rows = List(14_000) { FolderEntry(bookmarkId = items.first().id, folderId = "work", position = it) }
+        repo.replaceAll(LibrarySnapshot(items, tags, folders, rows))
+        val saved = SavedStateHandle()
+        fun checkSize(key: String) {
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(checkNotNull(saved.get<Bundle>(key)))
+                assertTrue("State is ${parcel.dataSize()} bytes", parcel.dataSize() < 80 * 1024)
+            } finally {
+                parcel.recycle()
+            }
+        }
+        var vm = launch(saved)
+        vm.openFolder(work)
+        vm.beginSelection()
+        vm.selectAll()
+        checkSize("home.selection")
+        vm = launch(saved)
+        assertEquals(rows.map { SelectionKey.Entry(it.entryId) }, vm.state.value.selection.toList())
+        vm.cancelSelection()
+        vm.setSorting(LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL))
+        vm.beginReorder(OrderTarget.BOOKMARKS)
+        vm.moveReorder(rows.last().entryId, 0)
+        checkSize("order.positions")
+        vm = launch(saved)
+        assertEquals(rows.last().entryId, vm.state.value.reorder!!.orderedIds.first())
+        store.clear()
+        // The same number of rows is insufficient to reuse indices after a replacement.
+        val changed = rows.toMutableList().apply { this[0] = first().copy(entryId = "different") }
+        repo.replaceAll(LibrarySnapshot(items, tags, folders, changed))
+        assertNull(launch(saved).state.value.reorder)
     }
 
     private suspend fun launch(saved: SavedStateHandle = SavedStateHandle()): MainViewModel {

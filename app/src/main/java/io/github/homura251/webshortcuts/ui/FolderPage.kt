@@ -13,14 +13,15 @@ data class FolderActions(
     val nameChange: (String) -> Unit = {},
     val create: (String, String?) -> Unit = { _, _ -> },
     val rename: (String, String) -> Unit = { _, _ -> },
-    val delete: (String) -> Unit = {},
-    val moveSelected: (String?) -> Unit = {},
     val editorFolder: (FolderDestination?) -> Unit = {},
     val moveFolder: (String, String?) -> Unit = { _, _ -> },
 )
 
 @Composable
 internal fun EditorUiState.folderLabel(paths: Map<String, String>): String {
+    if (placementCount > 1 && entryId == null && folderDestination == null) {
+        return stringResource(R.string.editor_multiple_locations, placementCount)
+    }
     val pending = newFolder ?: return folderId?.let { paths[it] } ?: stringResource(R.string.folder_ungrouped)
     val parent = pending.parentId?.let { paths[it] ?: stringResource(R.string.editor_folder_parent_deleted) }
     return stringResource(R.string.editor_folder_pending, listOfNotNull(parent, pending.name).joinToString(" / "))
@@ -32,22 +33,27 @@ internal fun FolderPage(
     orderedFolders: List<BookmarkFolder>,
     onFolderQueryChange: (String) -> Unit,
     onOpenFolder: (FolderRoute) -> Unit,
-    onManage: () -> Unit,
+    onSelect: (SelectionKey) -> Unit,
     onShowSorting: (String) -> Unit,
-    onCreate: () -> Unit = onManage,
+    onCreate: () -> Unit,
     sortActions: SortActions = SortActions(),
     onMoveFolder: (String, String?) -> Unit = { _, _ -> },
 ) {
     AppFolderIndex(
         folders = orderedFolders,
-        counts = remember(state.bookmarks) { LibraryOrdering.folderCounts(state.bookmarks) },
-        ungroupedCount = remember(state.bookmarks) { state.bookmarks.count { it.folderId == null } },
+        counts = remember(state.entries) { LibraryOrdering.folderCounts(state.entries) },
+        ungroupedCount = remember(state.bookmarks, state.entries) { state.library.unfiled().size },
         query = state.folderQuery,
         onQueryChange = onFolderQueryChange,
         onOpen = { id -> onOpenFolder(FolderRoute(id)) },
         onUngrouped = { onOpenFolder(FolderRoute()) },
         enabled = state.canNavigate,
-        onManage = onManage,
+        selecting = state.selectionMode,
+        canSelect = state.canSelect,
+        selectedIds = remember(state.selection) {
+            state.selection.filterIsInstance<SelectionKey.Folder>().mapTo(hashSetOf()) { it.folderId }
+        },
+        onSelect = { onSelect(SelectionKey.Folder(it)) },
         onSort = { onShowSorting(state.folderQuery) },
         onCreate = onCreate,
         inlineOrder = state.reorder?.takeIf { it.inline && it.target == OrderTarget.FOLDERS },

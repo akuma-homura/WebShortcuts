@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.homura251.webshortcuts.R
@@ -65,7 +69,10 @@ internal fun AppFolderIndex(
     onOpen: (String) -> Unit,
     onUngrouped: () -> Unit,
     enabled: Boolean,
-    onManage: () -> Unit,
+    selecting: Boolean,
+    selectedIds: Set<String>,
+    canSelect: Boolean,
+    onSelect: (String) -> Unit,
     onSort: () -> Unit,
     onCreate: () -> Unit,
     inlineOrder: ReorderUiState? = null,
@@ -90,7 +97,7 @@ internal fun AppFolderIndex(
         else inlineOrder.orderedIds.mapNotNull(folderById::get)
     }
     val drag = rememberFolderDragState(
-        listState, folders, displayed, enabled, inlineOrder, sortActions, onMoveFolder,
+        listState, folders, displayed, enabled, inlineOrder, sortActions, onMoveFolder, onSelect,
     )
     AppFolderDragViewport(drag) {
         LazyColumn(
@@ -148,10 +155,6 @@ internal fun AppFolderIndex(
                             ExpressiveTonalIconButton(
                                 onClick = onSort, enabled = enabled, modifier = Modifier.testTag("folder_sort"),
                             ) { Icon(AppSymbols.Sort, stringResource(R.string.folder_sort)) }
-                            ExpressiveTonalButton(
-                                onClick = onManage, enabled = enabled, modifier = Modifier.testTag("folder_manage"),
-                                contentPadding = PaddingValues(horizontal = AppSpacing.related),
-                            ) { Text(stringResource(R.string.folder_manage_short)) }
                         }
                     }
                 }
@@ -183,7 +186,10 @@ internal fun AppFolderIndex(
                     childCount = children[folder.id] ?: 0,
                     index = index,
                     size = displayed.size,
-                    enabled = enabled && inlineOrder == null,
+                    enabled = canSelect && inlineOrder == null,
+                    selecting = selecting,
+                    selected = folder.id in selectedIds,
+                    onSelect = { onSelect(folder.id) },
                     onOpen = { onOpen(folder.id) },
                     modifier = Modifier.appFolderDragRow(drag, folder.id),
                 )
@@ -231,10 +237,19 @@ internal fun AppFolderEntry(
     modifier: Modifier = Modifier,
     ungrouped: Boolean = false,
     childCount: Int = 0,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onSelect: () -> Unit = {},
 ) {
+    val selectLabel = stringResource(R.string.library_select)
     SegmentedListItem(
-        modifier = modifier.fillMaxWidth(),
-        onClick = onOpen,
+        modifier = modifier.fillMaxWidth().semantics {
+            if (!selecting && enabled && !ungrouped) {
+                customActions = listOf(CustomAccessibilityAction(selectLabel) { onSelect(); true })
+            }
+        },
+        selected = selected,
+        onClick = if (selecting) onSelect else onOpen,
         enabled = enabled,
         colors = connectedListItemColors(),
         shapes = appSegmentShapes(index, size),
@@ -253,7 +268,10 @@ internal fun AppFolderEntry(
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
-        trailingContent = { Icon(AppSymbols.KeyboardArrowRight, null) },
+        trailingContent = {
+            if (selecting) Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
+            else Icon(AppSymbols.KeyboardArrowRight, null)
+        },
     ) {
         Text(
             title,
@@ -338,4 +356,24 @@ internal fun AppCreateFolderDialog(
             ) { Text(stringResource(R.string.cancel)) }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AppChildFolderHeader(enabled: Boolean, onCreate: () -> Unit, onSort: () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.folder_children), style = MaterialTheme.typography.titleSmallEmphasized)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ExpressiveTonalIconButton(onSort, enabled = enabled, modifier = Modifier.testTag("folder_sort")) {
+                Icon(AppSymbols.Sort, stringResource(R.string.folder_sort))
+            }
+            ExpressiveTextButton(onCreate, enabled = enabled, modifier = Modifier.testTag("folder_add_child")) {
+                Text(stringResource(R.string.folder_add_child))
+            }
+        }
+    }
 }

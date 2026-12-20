@@ -64,7 +64,7 @@ fun AppLibraryActions(
     onOpenAppearance: () -> Unit,
     onRefreshAll: () -> Unit,
     onOpenTransfer: () -> Unit,
-    onManage: () -> Unit,
+    onSelect: () -> Unit,
     onAbout: () -> Unit,
     onManageTags: () -> Unit = {},
 ) {
@@ -111,11 +111,11 @@ fun AppLibraryActions(
                 modifier = Modifier.testTag("open_transfer"),
             )
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.folder_manage_title)) },
-                leadingIcon = { Icon(AppSymbols.Folder, null) },
+                text = { Text(stringResource(R.string.library_select)) },
+                leadingIcon = { Icon(AppSymbols.CheckBox, null) },
                 enabled = canManage,
-                onClick = { menuExpanded = false; onManage() },
-                modifier = Modifier.testTag("manage_folders"),
+                onClick = { menuExpanded = false; onSelect() },
+                modifier = Modifier.testTag("begin_selection"),
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.manage_tags)) },

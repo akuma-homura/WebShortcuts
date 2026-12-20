@@ -96,7 +96,7 @@ internal class FolderDragState(scrollable: ScrollableState) : LibraryDragState(s
     }
 
     override fun release(id: String) {
-        val target = if (moved && ids == initialOrder) resolve() else null
+        val target = if (ids == initialOrder) resolve() else null
         when (target) {
             is FolderDrop.Insert -> {
                 actions.move(id, target.index)
@@ -125,6 +125,7 @@ internal fun rememberFolderDragState(
     draft: ReorderUiState?,
     actions: SortActions,
     onMove: (String, String?) -> Unit,
+    onSelect: (String) -> Unit,
 ): FolderDragState {
     val drag = remember(scrollable) { FolderDragState(scrollable) }
     val ids = remember(displayed) { displayed.map { it.id } }
@@ -132,6 +133,7 @@ internal fun rememberFolderDragState(
         if (drag.draggedId != null && drag.folders != folders) drag.finish(released = false)
         drag.folders = folders
         drag.onMove = onMove
+        drag.select = onSelect
     }
     BindLibraryDrag(drag, ids, enabled && ids.isNotEmpty(), draft, actions)
     return drag

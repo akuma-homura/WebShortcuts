@@ -1,5 +1,6 @@
 package io.github.homura251.webshortcuts
 
+import io.github.homura251.webshortcuts.ui.SelectionKey
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -124,11 +125,11 @@ class TagViewModelTest {
         val vm = viewModel()
         vm.setQuery("o")
         vm.setTagFilter(TagFilter(setOf(work.id, docs.id)))
-        vm.select(second)
+        vm.select(SelectionKey.Bookmark(second.id))
         vm.setQuery("changed"); vm.setTagFilter(TagFilter())
         vm.selectAll()
         assertEquals("o", vm.state.value.query)
-        assertEquals(setOf(second.id), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Bookmark(second.id)), vm.state.value.selection)
         vm.editBatchTags(false); vm.toggleEditorTag(extra.id); vm.applyTagEditor()
         await { !vm.state.value.selectionMode && !vm.state.value.tagSaving }
         assertEquals(setOf(work.id, docs.id, extra.id), repo.find(second.id)!!.tagIds)
@@ -141,11 +142,11 @@ class TagViewModelTest {
         val saved = SavedStateHandle()
         val vm = viewModel(saved)
         vm.setQuery("One"); vm.setTagFilter(TagFilter(setOf(work.id)))
-        vm.select(item); vm.editBatchTags(false); vm.addDraftTag("Pending")
+        vm.select(SelectionKey.Bookmark(item.id)); vm.editBatchTags(false); vm.addDraftTag("Pending")
         val restored = viewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))
         assertEquals("One", restored.state.value.query)
         assertEquals(setOf(work.id), restored.state.value.tagFilter.ids)
-        assertEquals(setOf(item.id), restored.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Bookmark(item.id)), restored.state.value.selection)
         assertEquals(listOf("Pending"), restored.state.value.tagEditor!!.newNames)
         repo.deleteTag(work.id)
         await { !restored.state.value.tagFilter.active }
@@ -186,7 +187,7 @@ class TagViewModelTest {
     @Test fun failedQuickTagSaveKeepsSelectionAndDraftForRetry() = runBlocking {
         seed()
         val vm = viewModel()
-        vm.select(item); vm.editBatchTags(false); vm.addDraftTag("Pending")
+        vm.select(SelectionKey.Bookmark(item.id)); vm.editBatchTags(false); vm.addDraftTag("Pending")
         val block = File(application.filesDir, "bookmarks.json.new").apply { mkdirs() }
         try {
             vm.applyTagEditor()
@@ -344,7 +345,7 @@ class TagViewModelTest {
         seed()
         val saved = SavedStateHandle()
         val vm = viewModel(saved)
-        vm.select(item); vm.editBatchTags(true); vm.toggleEditorTag(work.id)
+        vm.select(SelectionKey.Bookmark(item.id)); vm.editBatchTags(true); vm.toggleEditorTag(work.id)
         val query = "x".repeat(41)
         vm.setPendingTagName(query)
         val restored = viewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))

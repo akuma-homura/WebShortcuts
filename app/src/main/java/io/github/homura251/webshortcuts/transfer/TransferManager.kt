@@ -8,7 +8,6 @@ import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.nextImageVersion
 import io.github.homura251.webshortcuts.data.BookmarkRepository
 import io.github.homura251.webshortcuts.data.FolderDestination
-import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.icons.IconPolicy
 import io.github.homura251.webshortcuts.icons.IconStore
 import io.github.homura251.webshortcuts.icons.StoredIconBytes
@@ -86,7 +85,7 @@ class TransferManager(
         val jobContext = coroutineContext
         progress(TransferProgress("正在检查收藏数据…"))
         if (!zip) {
-            require(input.length() <= BookmarkCodec.MAX_JSON_BYTES) { "HTML 书签文件不能超过 4 MiB" }
+            require(input.length() <= BookmarkHtmlCodec.MAX_HTML_BYTES) { "HTML 书签文件不能超过 4 MiB" }
             val parsed = BookmarkHtmlCodec.decode(input.readBytes(), checkpoint = { jobContext.ensureActive() })
             return PreparedImport(token, TransferFormat.BOOKMARKS_HTML, parsed, emptyMap())
         }
@@ -122,6 +121,7 @@ class TransferManager(
             replacementGroupNames = if (html) replacement.previewNames() else emptyList(),
             availableFolders = if (html) current.folders else emptyList(),
             sourceDuplicates = parsed.duplicateCount,
+            newEntryCount = merged.addedEntries, replacementEntryCount = replacement.addedEntries,
             mergeTooLarge = merged.exceedsSizeLimit(), replaceTooLarge = replacement.exceedsSizeLimit())
     }
 
@@ -148,8 +148,8 @@ class TransferManager(
                 val versioned = incoming.map { item ->
                     item.copy(imageVersion = nextImageVersion(maxOf(item.imageVersion, oldVersions[item.id] ?: 0)))
                 }
-                val tentative = LibrarySnapshot(versioned + retained, plan.tags, plan.folders)
-                require(!plan.exceedsTagBudget() && BookmarkCodec.encode(tentative).toByteArray(Charsets.UTF_8).size <= BookmarkCodec.MAX_JSON_BYTES) { "导入后收藏数据超过 4 MiB" }
+                val tentative = plan.library.copy(bookmarks = versioned + retained)
+                require(!plan.exceedsMetadataBudget() && BookmarkCodec.encode(tentative).toByteArray(Charsets.UTF_8).size <= BookmarkCodec.MAX_JSON_BYTES) { "导入后收藏数据超过 6 MiB" }
                 var committed = false
                 val warnings = parsed.warnings.toMutableList()
                 val restoredPages = mutableSetOf<String>()
@@ -168,7 +168,7 @@ class TransferManager(
                         customOriginalPath = item.customOriginalPath?.let(restored::getValue),
                         localFileName = item.localFileName?.let { restored.getValue("pages/$it") }) }
                     val after = imported + retained
-                    val afterLibrary = LibrarySnapshot(after, plan.tags, plan.folders)
+                    val afterLibrary = plan.library.copy(bookmarks = after)
                     progress(TransferProgress("正在保存收藏…"))
                     // Existing duplicates do not get re-saved or a new version during merge.
                     if (afterLibrary != beforeLibrary) repository.replaceAll(afterLibrary)
@@ -184,7 +184,7 @@ class TransferManager(
                     } catch (_: Exception) { warnings += "收藏已导入，桌面入口更新待重试" }
                     ImportResult(imported.size, duplicates, parsed.invalidCount, mode == ImportMode.REPLACE, warnings,
                         addedTags = plan.tags.size - if (restoringBackup) 0 else beforeLibrary.tags.size,
-                        tagUpdatedBookmarks = plan.updatedBookmarks,
+                        tagUpdatedBookmarks = plan.updatedBookmarks, addedEntries = plan.addedEntries,
                         addedFolders = plan.folders.size - if (restoringBackup) 0 else beforeLibrary.folders.size)
                 } finally {
                     // On failure only unreferenced new files are removed; committed old files remain.
@@ -216,8 +216,11 @@ class TransferManager(
             val output = File(directory, "export.${format.extension}")
             var missing = 0
             val skippedLocal = if (format == TransferFormat.BOOKMARKS_HTML) items.count(BookmarkItem::isLocal) else 0
-            if (format == TransferFormat.BOOKMARKS_HTML) output.writeBytes(BookmarkHtmlCodec.encode(items, library.folders))
-            else {
+            val exportedCount = if (format == TransferFormat.BOOKMARKS_HTML) {
+                output.writeBytes(BookmarkHtmlCodec.encode(items, library.folders, library.entries))
+                val websites = items.filterNot(BookmarkItem::isLocal).mapTo(hashSetOf()) { it.id }
+                library.entries.count { it.bookmarkId in websites } + library.unfiled().count { !it.isLocal }
+            } else {
                 val assets = linkedMapOf<String, File>()
                 val paths = BackupArchive.references(items)
                 var snapshotBytes = 0L
@@ -242,14 +245,16 @@ class TransferManager(
                     customImagePath = it.customImagePath?.takeIf(assets::containsKey),
                     customOriginalPath = it.customOriginalPath?.takeIf(assets::containsKey)) }
                 val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags, library.folders) { jobContext.ensureActive() }
+                BackupArchive.write(output, cleaned, appearance, assets, appVersion, missing, library.tags, library.folders,
+                    library.entries) { jobContext.ensureActive() }
+                items.size
             }
             val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
             val filename = "WebShortcuts-${if (format == TransferFormat.BACKUP_ZIP) "backup" else "bookmarks"}-$timestamp.${format.extension}"
             File(directory, "ready.json").writeText(JSONObject().put("kind", "export").put("format", format.name)
-                .put("filename", filename).put("itemCount", items.size - skippedLocal).put("missingImages", missing)
+                .put("filename", filename).put("itemCount", exportedCount).put("missingImages", missing)
                 .put("skippedLocalFiles", skippedLocal).toString())
-            ExportPreview(token, format, filename, items.size - skippedLocal, missing, skippedLocal)
+            ExportPreview(token, format, filename, exportedCount, missing, skippedLocal)
         }
     }
 

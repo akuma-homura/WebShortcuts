@@ -76,7 +76,7 @@ private fun TagHomePreview(grid: Boolean = false, dark: Boolean = false, batch: 
         tags = previewTags,
         tagFilter = TagFilter(setOf("work")),
         selectionMode = batch,
-        selectedIds = if (batch) setOf("android", "github") else emptySet(),
+        selection = if (batch) setOf(SelectionKey.Bookmark("android"), SelectionKey.Bookmark("github")) else emptySet(),
     )
     WebShortcutsTheme(darkTheme = dark, dynamicColor = false) {
         WebShortcutsApp(

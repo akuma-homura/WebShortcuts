@@ -30,7 +30,6 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
     var quickRow: LayoutCoordinates? = null
     var reverseQuickScroll = false
     var quickScroll: LazyListState? = null
-    var select: (String) -> Unit = {}
     var horizontalContentPadding = 0f
     private var pendingOrder: List<String>? = null
     private var grabOffset = Offset.Zero
@@ -151,11 +150,6 @@ internal class BookmarkDragState(private val grid: LazyGridState) : LibraryDragS
     }
 
     override fun release(id: String) {
-        if (!moved) {
-            actions.cancel()
-            if (sourceAt(pointer) == id) select(id)
-            return
-        }
         val target = dropTargets[dropKey()]
         val order = pendingOrder ?: ids
         val slot = if (target == null) reorderIndex(order.size) else null

@@ -65,8 +65,22 @@ class TransferDocumentsTest {
         val library = application.container.repository.library.value
         assertNull(library.bookmarks.single().autoImagePath)
         assertTrue(library.tags.isEmpty())
-        assertEquals("example.test", library.folders.single().name)
-        assertEquals(library.folders.single().id, library.bookmarks.single().folderId)
+        assertEquals(listOf("example.test", "Work", "资料"), library.folders.map { it.name })
+        val work = library.folders[1]
+        assertEquals(work.id, library.folders.last().parentId)
+        assertEquals(listOf(0, 1), library.entriesIn(work.id).map { it.position })
+        assertEquals(4, library.entries.map { it.entryId }.distinct().size)
+        assertTrue(library.entries.all { it.bookmarkId == library.bookmarks.single().id })
+        compose.onNodeWithText("完成").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("transfer_sheet").fetchSemanticsNodes().isEmpty() }
+
+        openTransfer()
+        compose.onNodeWithTag("choose_import").performClick()
+        await("confirm_import")
+        compose.onNodeWithTag("confirm_import").performScrollTo().performClick()
+        await("transfer_result")
+        compose.onNodeWithTag("transfer_result").assertTextContains("已新增 0 条收藏", substring = true)
+        assertEquals(library, application.container.repository.library.value)
         compose.onNodeWithText("完成").performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithTag("transfer_sheet").fetchSemanticsNodes().isEmpty() }
 
@@ -76,13 +90,16 @@ class TransferDocumentsTest {
             openTransfer()
             compose.onNodeWithTag("export_$format").performClick()
             await("transfer_result")
-            compose.onNodeWithTag("transfer_result").assertTextContains("已导出 1 条收藏", substring = true)
+            val expected = if (format == "html") "已导出 4 条在线书签" else "已导出 1 条收藏"
+            compose.onNodeWithTag("transfer_result").assertTextContains(expected, substring = true)
             val bytes = resolver.openInputStream(uri("export.$format"))!!.use { it.readBytes() }
             assertTrue(bytes.isNotEmpty())
             if (format == "html") {
                 val html = bytes.toString(Charsets.UTF_8)
                 assertTrue(html.contains("导入 &lt;标题&gt;"))
                 assertTrue(html.contains("<H3>example.test</H3>"))
+                assertTrue(html.contains("<H3>Work</H3>"))
+                assertEquals(4, Regex("<DT><A HREF=").findAll(html).count())
             } else ZipInputStream(bytes.inputStream()).use { zip ->
                 val entries = mutableMapOf<String, String>()
                 while (true) {
@@ -91,7 +108,9 @@ class TransferDocumentsTest {
                 }
                 assertNotNull(entries["manifest.json"]); assertNotNull(entries["appearance.json"])
                 assertTrue(entries.getValue("bookmarks.json").contains("导入 <标题>"))
-                assertTrue(entries.getValue("bookmarks.json").contains(library.folders.single().id))
+                val metadata = entries.getValue("bookmarks.json")
+                assertTrue(library.folders.all { metadata.contains(it.id) })
+                assertTrue(library.entries.all { metadata.contains(it.entryId) })
             }
             compose.onNodeWithText("完成").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("transfer_sheet").fetchSemanticsNodes().isEmpty() }

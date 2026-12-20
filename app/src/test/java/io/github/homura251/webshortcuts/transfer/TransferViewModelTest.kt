@@ -85,7 +85,7 @@ class TransferViewModelTest {
         val library = application.container.repository.library.value
         assertEquals(listOf("阅读", "example.test"), library.folders.map { it.name })
         assertEquals(library.folders.first().id, library.folders.last().parentId)
-        assertEquals(library.folders.last().id, library.bookmarks.single().folderId)
+        assertEquals(library.folders.last().id, library.entries.single().folderId)
         assertTrue(library.tags.isEmpty())
         assertTrue(library.bookmarks.single().tagIds.isEmpty())
         restored.restart(); await(restored, TransferPhase.IDLE)
@@ -106,7 +106,7 @@ class TransferViewModelTest {
         val snapshot = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
         owner.clear()
         withTimeout(5000) { application.container.transferGate.busy.first { !it } }
-        repo.deleteFolder(target.id)
+        repo.remove(setOf(target.id), emptySet())
         val replacement = repo.createFolder("Work")
 
         val (restored, _) = vm(snapshot)
@@ -184,7 +184,7 @@ class TransferViewModelTest {
         vm.commitImport(); await(vm, TransferPhase.RESULT)
         val library = application.container.repository.library.value
         assertEquals("example.test", library.folders.single().name)
-        assertEquals(library.folders.single().id, library.bookmarks.single().folderId)
+        assertEquals(library.folders.single().id, library.entries.single().folderId)
         assertTrue(library.tags.isEmpty())
         assertTrue(library.bookmarks.single().tagIds.isEmpty())
     }
@@ -208,7 +208,7 @@ class TransferViewModelTest {
         restored.commitImport(); await(restored, TransferPhase.RESULT)
         assertTrue(application.container.repository.library.value.tags.isEmpty())
         assertTrue(application.container.repository.snapshot().single().tagIds.isEmpty())
-        assertNull(application.container.repository.snapshot().single().folderId)
+        assertTrue(application.container.repository.library.value.entries.isEmpty())
     }
 
     @Test fun cancellingFilePickersMakesNoChangesAndClosingReleasesTheCollectionLease() = runBlocking {

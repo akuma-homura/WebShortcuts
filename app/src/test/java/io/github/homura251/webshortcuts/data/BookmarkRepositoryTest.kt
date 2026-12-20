@@ -76,7 +76,7 @@ class BookmarkRepositoryTest {
         val created = reloaded.folders.single { it.parentId == existing.id }
         assertEquals("Reading", created.name)
         assertEquals(item.id, committed.id)
-        assertEquals(created.id, committed.folderId)
+        assertEquals(created.id, reloaded.entries.single { it.bookmarkId == committed.id }.folderId)
         assertEquals(setOf(reloaded.tags.single().id), committed.tagIds)
     }
 

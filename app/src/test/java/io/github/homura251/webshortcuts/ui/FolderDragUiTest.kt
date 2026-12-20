@@ -39,6 +39,7 @@ class FolderDragUiTest {
     private val moved = mutableListOf<Pair<String, String?>>()
     private val saved = mutableListOf<List<String>>()
     private var opened = false
+    private val selected = mutableListOf<SelectionKey>()
     private val actions = SortActions(
         beginFolderDrag = { ids ->
             draft = ReorderUiState(OrderTarget.FOLDERS, folders.map { it.id }, ids, inline = true, initialOrder = ids)
@@ -68,7 +69,7 @@ class FolderDragUiTest {
                 Box(Modifier.requiredSize(360.dp, 640.dp)) {
                     if (folder == null) {
                         FolderPage(
-                            state, folders, {}, { opened = true }, {}, {},
+                            state, folders, {}, { opened = true }, { selected += it }, {}, {},
                             sortActions = actions, onMoveFolder = ::move,
                         )
                     } else {
@@ -76,12 +77,32 @@ class FolderDragUiTest {
                             state, resolver, LayoutMode.LIST, onQueryChange = {}, onAdd = {}, onLayoutChange = {},
                             onOpen = {}, onPin = {}, onEdit = {}, onRefresh = {}, onUpdateShortcut = {}, onDelete = {},
                             onClearRefreshSummary = {}, onOpenFolder = { opened = true },
+                            selectionActions = SelectionActions(toggle = { selected += it }),
                             sortActions = actions, onMoveFolder = ::move,
                         )
                     }
                 }
             }
         }
+    }
+
+    @Test fun releasingWithoutDraggingSelectsTheRootFolderAndDiscardsTheSortDraft() {
+        show()
+        hold("a")
+        moveTo(bounds("folder_open_a").center + Offset(1f, 1f))
+        release()
+        assertEquals(listOf(SelectionKey.Folder("a")), selected)
+        assertFalse(opened)
+        assertTrue(moved.isEmpty() && saved.isEmpty())
+    }
+
+    @Test fun releasingAChildInTheGridSelectsItsFolderKey() {
+        show(FolderRoute("a"))
+        hold("child")
+        release()
+        assertEquals(listOf(SelectionKey.Folder("child")), selected)
+        assertFalse(opened)
+        assertTrue(moved.isEmpty() && saved.isEmpty())
     }
 
     @Test fun centerMovesInsideAndEdgeReordersWithoutOpeningTheFolder() {
@@ -98,6 +119,7 @@ class FolderDragUiTest {
         release()
         assertEquals(listOf(listOf("b", "a")), saved)
         assertEquals(1, moved.size)
+        assertTrue(selected.isEmpty())
         assertFalse(opened)
     }
 

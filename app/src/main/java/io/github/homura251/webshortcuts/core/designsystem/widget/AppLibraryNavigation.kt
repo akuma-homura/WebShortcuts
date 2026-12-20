@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -87,9 +88,15 @@ internal fun AppLibraryTopBar(
         scrolledContainerColor = surfaces.scrolledBar,
     )
     val heading: @Composable () -> Unit = {
+        val label = selectionCount?.let { stringResource(R.string.selected_bookmark_count, it) }
+        val compactCount = selectionCount != null &&
+            (LocalDensity.current.fontScale >= AppComponentRules.wrapChoicesAtFontScale || selectionCount > 999)
         Text(
-            selectionCount?.let { stringResource(R.string.selected_bookmark_count, it) } ?: title,
-            modifier = Modifier.testTag("library_title").semantics { heading() },
+            if (compactCount && selectionCount != null) stringResource(R.string.selection_size, selectionCount) else label ?: title,
+            modifier = Modifier.testTag("library_title").semantics {
+                heading()
+                if (compactCount && label != null) contentDescription = label
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -142,9 +149,7 @@ internal fun AppLibraryBar(
     enabled: Boolean,
     onBookmarks: () -> Unit,
     onFolders: () -> Unit,
-    onAdd: (() -> Unit)?,
-    onManage: (() -> Unit)? = null,
-    addFolder: Boolean = false,
+    onAdd: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
@@ -158,9 +163,8 @@ internal fun AppLibraryBar(
         // On a short viewport let the keyboard and search results share the available space.
         if (imeVisible && maxHeight < AppSpacing.minimumTouchTarget * 7) return@BoxWithConstraints
 
-        val action = onAdd ?: onManage
         val actionSize = 56.dp
-        val actionWidth = if (action == null) 0.dp else actionSize + AppSpacing.related
+        val actionWidth = actionSize + AppSpacing.related
         val tabWidth = ((maxWidth - actionWidth - AppSpacing.content) / 2)
             .coerceIn(AppSpacing.minimumTouchTarget, 112.dp)
         val bookmarks = stringResource(R.string.touch_all_bookmarks)
@@ -218,32 +222,21 @@ internal fun AppLibraryBar(
                     }
                 }
             }
-            if (action != null) {
-                val manage = onAdd == null
-                val scheme = MaterialTheme.colorScheme
-                val description = when {
-                    manage -> R.string.folder_manage_title
-                    addFolder -> R.string.folder_add
-                    else -> R.string.add_site
-                }
-                FloatingActionButton(
-                    onClick = {
-                        if (enabled) {
-                            focus.clearFocus()
-                            action()
-                        }
-                    },
-                    modifier = Modifier.size(actionSize)
-                        .testTag(if (manage) "folder_manage" else if (addFolder) "add_folder" else "add_bookmark")
-                        .semantics { if (!enabled) disabled() },
-                    containerColor = if (enabled) scheme.primaryFixed else scheme.surfaceContainerHighest,
-                    contentColor = if (enabled) scheme.onPrimaryFixed else scheme.onSurfaceVariant,
-                ) {
-                    Icon(
-                        if (manage) AppSymbols.Edit else if (addFolder) AppSymbols.CreateNewFolder else AppSymbols.Add,
-                        contentDescription = stringResource(description),
-                    )
-                }
+            val scheme = MaterialTheme.colorScheme
+            FloatingActionButton(
+                onClick = {
+                    if (enabled) {
+                        focus.clearFocus()
+                        onAdd()
+                    }
+                },
+                modifier = Modifier.size(actionSize)
+                    .testTag("add_bookmark")
+                    .semantics { if (!enabled) disabled() },
+                containerColor = if (enabled) scheme.primaryFixed else scheme.surfaceContainerHighest,
+                contentColor = if (enabled) scheme.onPrimaryFixed else scheme.onSurfaceVariant,
+            ) {
+                Icon(AppSymbols.Add, contentDescription = stringResource(R.string.add_site))
             }
         }
     }

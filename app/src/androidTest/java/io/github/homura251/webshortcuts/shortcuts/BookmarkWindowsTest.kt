@@ -26,6 +26,7 @@ import androidx.test.filters.SdkSuppress
 import io.github.homura251.webshortcuts.MainActivity
 import io.github.homura251.webshortcuts.WebShortcutsApplication
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -94,7 +95,9 @@ class BookmarkWindowsTest {
         val publisher = application.container.shortcutPublisher
         val original = BookmarkItem(title = "PinA", url = "https://example.invalid/original",
             selectedIconSource = IconSourceMode.GENERATED)
-        application.container.repository.save(original)
+        val repository = application.container.repository
+        repository.save(original, destination = FolderDestination.New("Work"))
+        repository.addToFolder(listOf(original.id), FolderDestination.New("Reading"))
         scenario = ActivityScenario.launch(MainActivity::class.java)
         val automation = instrumentation.uiAutomation
         val main = collection()
@@ -112,9 +115,16 @@ class BookmarkWindowsTest {
         }
         val edited = original.copy(title = "PinB", url = "https://example.invalid/edited",
             browserPackage = instrumentation.context.packageName)
-        application.container.repository.save(edited)
+        repository.save(edited)
         assertEquals(ShortcutUpdate.REQUESTED, publisher.update(edited))
+
+        // Exercise both physical launcher icons only after the final placements have gone.
+        val entries = repository.librarySnapshot().entries
+        assertEquals(2, entries.size)
+        repository.remove(setOf(entries.first().folderId), setOf(entries.last().entryId))
+        assertEquals(listOf(edited), repository.librarySnapshot().unfiled())
         val pins = platform.pinnedShortcuts
+        assertTrue(pins.all { it.isEnabled })
         assertEquals(2, pins.map { it.id }.distinct().size)
         assertTrue(pins.all { it.shortLabel.toString() == edited.title })
 

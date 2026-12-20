@@ -205,6 +205,8 @@ internal fun TransferContent(
                             preview.localCount,
                         )
                     )
+                    SupportingText(stringResource(R.string.transfer_entries,
+                        if (merge) preview.newEntryCount else preview.replacementEntryCount))
                     if (merge) SupportingText(stringResource(if (html) R.string.transfer_keep_html else R.string.transfer_keep_local))
                     if (html) {
                         val names = if (merge) preview.groupNames else preview.replacementGroupNames

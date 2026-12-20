@@ -2,6 +2,7 @@ package io.github.homura251.webshortcuts.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,8 +29,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import io.github.homura251.webshortcuts.R
-import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderManager
-import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppBreadcrumbBar
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppConfirmRemovalDialog
+import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryBottomBar
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppCreateFolderDialog
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryActions
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppLibraryBar
@@ -43,7 +45,6 @@ import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.LibraryFolders
-import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.icons.CropRect
 import io.github.homura251.webshortcuts.icons.IconResolver
 import io.github.homura251.webshortcuts.ui.components.ExpressiveAlertDialog
@@ -89,6 +90,7 @@ fun WebShortcutsApp(
     onFolderQueryChange: (String) -> Unit = {},
     onNavigateBack: () -> Unit = {},
     folderActions: FolderActions = FolderActions(),
+    selectionActions: SelectionActions = SelectionActions(),
     onMoveBookmarkToFolder: (String, String?) -> Unit = { _, _ -> },
     onAddTagToBookmark: (String, String) -> Unit = { _, _ -> },
     onToggleEditorTag: (String) -> Unit = {},
@@ -98,8 +100,8 @@ fun WebShortcutsApp(
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     var showTagFilter by rememberSaveable { mutableStateOf(false) }
     var showTagManager by rememberSaveable { mutableStateOf(false) }
-    var showFolderManager by rememberSaveable { mutableStateOf(false) }
-    var showMoveFolder by rememberSaveable { mutableStateOf(false) }
+    var selectionDialog by rememberSaveable { mutableStateOf<SelectionDialog?>(null) }
+    val selected = remember(state.selection, state.entries) { LibrarySelection(state.selection, state.library) }
     var createParent by rememberSaveable { mutableStateOf<String?>(null) }
     var showCreateFolder by rememberSaveable { mutableStateOf(false) }
     var pendingCreatedFolder by rememberSaveable { mutableStateOf<String?>(null) }
@@ -121,10 +123,10 @@ fun WebShortcutsApp(
     val orderedTags = remember(state.bookmarks, state.tags, state.sorting, locale) {
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
     }
-    val orderedFolders = remember(state.bookmarks, state.folders, state.sorting, locale) {
-        LibraryOrdering.folders(LibrarySnapshot(state.bookmarks, state.tags, state.folders), state.sorting, locale)
+    val orderedFolders = remember(state.entries, state.folders, state.sorting, locale) {
+        LibraryOrdering.folders(state.library, state.sorting, locale)
     }
-    val folderCounts = remember(state.bookmarks) { LibraryOrdering.folderCounts(state.bookmarks) }
+    val folderCounts = remember(state.entries) { LibraryOrdering.folderCounts(state.entries) }
     val selectedFolder = state.activeFolder?.id?.let { id -> state.folders.firstOrNull { it.id == id } }
     val contentKey = when {
         state.loading -> "loading"
@@ -143,7 +145,7 @@ fun WebShortcutsApp(
         }
     }
     val navigationEnabled = state.canNavigate && !showAppearance && !showAbout && !showTagFilter &&
-        !showTagManager && !showFolderManager && !showMoveFolder && !showCreateFolder && showSorting == null && deleteTarget == null
+        !showTagManager && selectionDialog == null && !showCreateFolder && showSorting == null && deleteTarget == null
     val autoCount = state.bookmarks.count { !it.isLocal && it.selectedIconSource == IconSourceMode.AUTO }
     val canRefresh = !state.loading && state.error == null && autoCount > 0 && !state.refreshing &&
         !state.transferBusy && !state.selectionMode && state.reorder == null && !state.importingLocal &&
@@ -165,14 +167,6 @@ fun WebShortcutsApp(
         pendingCreatedFolder = null
         showCreateFolder = true
     }
-    fun manageFolders() {
-        if (!navigationEnabled) return
-        focusManager.clearFocus()
-        keyboard?.hide()
-        folderActions.nameChange("")
-        showFolderManager = true
-    }
-
     fun manageTags() {
         if (!navigationEnabled) return
         focusManager.clearFocus()
@@ -180,21 +174,21 @@ fun WebShortcutsApp(
         tagActions.catalogNameChange("")
         showTagManager = true
     }
-    fun moveBookmarks() {
-        if (state.selectedIds.isEmpty() || state.folderSaving || state.tagSaving || state.transferBusy) return
-        folderActions.nameChange("")
-        showMoveFolder = true
+    fun showSelectionDialog(dialog: SelectionDialog, name: String = "") {
+        if (state.selection.isEmpty() || !state.canSelect) return
+        folderActions.nameChange(name)
+        selectionDialog = dialog
     }
-    LaunchedEffect(state.loading, state.selectionMode, state.selectedIds.isEmpty(), state.folderSaving) {
-        if (!state.loading && !state.folderSaving && (!state.selectionMode || state.selectedIds.isEmpty())) {
-            showMoveFolder = false
+    LaunchedEffect(state.loading, state.selectionMode, state.selection.isEmpty(), state.folderSaving) {
+        if (!state.loading && !state.folderSaving && (!state.selectionMode || state.selection.isEmpty())) {
+            selectionDialog = null
         }
     }
 
     // Consume Back while an operation owns this page. Selection, reordering and dialogs
     // register their own handlers; a busy operation must not accidentally finish the Activity.
     BackHandler(state.page == HomePage.FOLDERS && state.error == null) { navigate(onNavigateBack) }
-    BackHandler(state.selectionMode && state.tagEditor == null) { tagActions.cancelSelection() }
+    BackHandler(state.selectionMode && state.tagEditor == null) { selectionActions.cancel() }
     BackHandler(state.reorder?.inline == true) {
         if (state.reorder?.saving != true) sortActions.cancel()
     }
@@ -225,54 +219,92 @@ fun WebShortcutsApp(
         state.folderIndex -> stringResource(R.string.folders_title)
         else -> stringResource(R.string.library_bookmarks_title)
     }
-    val scopeCount = if (state.inFolder) state.bookmarks.count { it.folderId == state.activeFolder?.id }
-        else state.bookmarks.size
+    val scopeCount = when {
+        !state.inFolder -> state.bookmarks.size
+        selectedFolder != null -> folderCounts[selectedFolder.id] ?: 0
+        else -> remember(state.bookmarks, state.entries) { state.library.unfiled().size }
+    }
     AppLibraryScaffold(
         scrollBehavior = scrollBehavior,
         snackbarHostState = snackbarHostState,
         topBar = {
-            AppLibraryTopBar(
-                title = title,
-                subtitle = if (state.folderIndex) null else stringResource(R.string.tag_bookmark_count, scopeCount),
-                onBack = if (state.inFolder) ({ navigate(onNavigateBack) }) else null,
-                selectionCount = if (state.selectionMode) state.selectedIds.size else null,
-                onCancelSelection = tagActions.cancelSelection,
-                enabled = if (state.selectionMode) !state.tagSaving && !state.folderSaving else navigationEnabled,
-                scrollBehavior = scrollBehavior,
-                actions = {
-                    AppLibraryActions(
-                        selecting = state.selectionMode,
-                        selectAllEnabled = !state.tagSaving && !state.folderSaving,
-                        refreshing = state.refreshing,
-                        canRefresh = canRefresh,
-                        canImportLocal = state.canNavigate,
-                        canOpenAppearance = state.canNavigate,
-                        canTransfer = state.canNavigate,
-                        canManage = navigationEnabled,
-                        onSelectAll = tagActions.selectAll,
-                        onImportLocal = onImportLocal,
-                        onOpenAppearance = { showAppearance = true },
-                        onRefreshAll = onRefreshAll,
-                        onOpenTransfer = onOpenTransfer,
-                        onManage = ::manageFolders,
-                        onManageTags = ::manageTags,
-                        onAbout = { showAbout = true },
+            Column {
+                AppLibraryTopBar(
+                    title = title,
+                    subtitle = if (state.folderIndex) null else stringResource(R.string.tag_bookmark_count, scopeCount),
+                    onBack = if (state.inFolder) ({ navigate(onNavigateBack) }) else null,
+                    selectionCount = if (state.selectionMode) state.selection.size else null,
+                    onCancelSelection = selectionActions.cancel,
+                    enabled = if (state.selectionMode) !state.tagSaving && !state.folderSaving else navigationEnabled,
+                    scrollBehavior = scrollBehavior,
+                    actions = {
+                        AppLibraryActions(
+                            selecting = state.selectionMode,
+                            selectAllEnabled = !state.tagSaving && !state.folderSaving,
+                            refreshing = state.refreshing,
+                            canRefresh = canRefresh,
+                            canImportLocal = state.canNavigate,
+                            canOpenAppearance = state.canNavigate,
+                            canTransfer = state.canNavigate,
+                            canManage = navigationEnabled,
+                            onSelectAll = selectionActions.selectAll,
+                            onImportLocal = onImportLocal,
+                            onOpenAppearance = { showAppearance = true },
+                            onRefreshAll = onRefreshAll,
+                            onOpenTransfer = onOpenTransfer,
+                            onSelect = selectionActions.begin,
+                            onManageTags = ::manageTags,
+                            onAbout = { showAbout = true },
+                        )
+                    },
+                )
+                state.activeFolder?.let { current ->
+                    AppBreadcrumbBar(
+                        folders = state.folders, current = current, enabled = navigationEnabled,
+                        onRoot = { navigate { onPageChange(HomePage.FOLDERS) } },
+                        onOpenFolder = { route -> navigate { onOpenFolder(route) } },
                     )
-                },
-            )
+                }
+            }
         },
         bottomBar = {
-            if (state.selectionMode) AppSelectionBar(
-                enabled = state.selectedIds.isNotEmpty() && !state.folderSaving && !state.tagSaving && !state.transferBusy,
-                onMove = ::moveBookmarks,
-                onAddTags = { tagActions.editBatch(false) },
-                onRemoveTags = { tagActions.editBatch(true) },
-            ) else AppLibraryBar(
-                foldersSelected = state.page == HomePage.FOLDERS,
-                enabled = navigationEnabled,
-                onBookmarks = { navigate { onPageChange(HomePage.BOOKMARKS) } },
-                onFolders = { navigate { onPageChange(HomePage.FOLDERS) } },
-                onAdd = { navigate(onAdd) },
+            AppLibraryBottomBar(
+                selecting = state.selectionMode,
+                navigation = {
+                    AppLibraryBar(
+                        foldersSelected = state.page == HomePage.FOLDERS,
+                        enabled = navigationEnabled,
+                        onBookmarks = { navigate { onPageChange(HomePage.BOOKMARKS) } },
+                        onFolders = { navigate { onPageChange(HomePage.FOLDERS) } },
+                        onAdd = { navigate(onAdd) },
+                    )
+                },
+                selection = {
+                    AppSelectionBar(
+                        enabled = state.canSelect && state.selectionMode && selectionDialog == null,
+                        selectionCount = state.selection.size, folderCount = selected.folders.size,
+                        entryCount = selected.entries.size,
+                        onMove = { showSelectionDialog(SelectionDialog.MOVE) },
+                        onAdd = { showSelectionDialog(SelectionDialog.ADD) },
+                        onAddTags = { tagActions.editBatch(false) },
+                        onRemoveTags = { tagActions.editBatch(true) },
+                        onEdit = {
+                            when (val key = state.selection.singleOrNull()) {
+                                is SelectionKey.Folder -> state.folders.firstOrNull { it.id == key.folderId }?.let {
+                                    showSelectionDialog(SelectionDialog.RENAME, it.name)
+                                }
+                                is SelectionKey.Entry -> selectionActions.editEntry(key.entryId)
+                                is SelectionKey.Bookmark -> state.bookmarks.firstOrNull { it.id == key.bookmarkId }?.let(onEdit)
+                                null -> Unit
+                            }
+                        },
+                        onRemove = {
+                            if (selected.folders.isEmpty()) selectionActions.remove()
+                            else showSelectionDialog(SelectionDialog.REMOVE)
+                        },
+                        onDelete = { showSelectionDialog(SelectionDialog.DELETE) },
+                    )
+                },
             )
         },
     ) { padding ->
@@ -287,7 +319,7 @@ fun WebShortcutsApp(
                         orderedFolders = orderedFolders,
                         onFolderQueryChange = onFolderQueryChange,
                         onOpenFolder = { filter -> navigate { onOpenFolder(filter) } },
-                        onManage = ::manageFolders,
+                        onSelect = selectionActions.toggle,
                         onCreate = ::createFolder,
                         onShowSorting = { sortQuery = it; showSorting = OrderTarget.FOLDERS.name },
                         sortActions = sortActions,
@@ -317,6 +349,7 @@ fun WebShortcutsApp(
                             onDelete = { deleteTarget = it },
                             onClearRefreshSummary = onClearRefreshSummary,
                             tagActions = tagActions,
+                            selectionActions = selectionActions,
                             sortActions = sortActions,
                             onShowTagFilter = { showTagFilter = true },
                             onShowSorting = { sortQuery = ""; showSorting = OrderTarget.BOOKMARKS.name },
@@ -404,29 +437,11 @@ fun WebShortcutsApp(
             onNewNameChange = tagActions.catalogNameChange,
         )
     }
-    if (showFolderManager) AppFolderManager(
-        folders = orderedFolders, counts = folderCounts,
-        busy = state.folderSaving || state.transferBusy, error = state.folderError,
-        onRename = folderActions.rename, onDelete = folderActions.delete,
-        onClearError = { folderActions.nameChange("") },
-        onDismiss = { showFolderManager = false; folderActions.nameChange("") },
-        onMoveFolder = folderActions.moveFolder,
-    )
-    if (showMoveFolder && state.selectionMode) {
-        val locations = state.bookmarks.filter { it.id in state.selectedIds }.map { it.folderId }.distinct()
-        AppFolderPicker(
-            title = stringResource(R.string.folder_move_count, state.selectedIds.size),
-            folders = orderedFolders,
-            selected = locations.singleOrNull()?.let { FolderDestination.Existing(it) },
-            mixedSelection = locations.size > 1,
-            counts = folderCounts,
-            ungroupedCount = state.bookmarks.count { it.folderId == null },
-            error = state.folderError, busy = state.folderSaving || state.transferBusy,
-            onSelect = { destination ->
-                folderActions.moveSelected((destination as? FolderDestination.Existing)?.id)
-            },
-            onDismiss = { showMoveFolder = false; folderActions.nameChange("") },
-        )
+    if (state.selectionMode && state.selection.isNotEmpty()) selectionDialog?.let {
+        SelectionDialogs(it, state, selected, orderedFolders, folderCounts, folderActions, selectionActions) {
+            selectionDialog = null
+            folderActions.nameChange("")
+        }
     }
     state.tagEditor?.let { sheet ->
         val title = stringResource(
@@ -448,19 +463,13 @@ fun WebShortcutsApp(
     }
     if (state.reorder != null && !state.reorder.inline) ReorderDialog(state, sortActions, iconResolver)
     deleteTarget?.let { bookmark ->
-        ExpressiveAlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            icon = { Icon(AppSymbols.DeleteOutline, contentDescription = null) },
-            title = { Text(stringResource(R.string.delete_title, bookmark.title)) },
-            text = { Text(stringResource(R.string.delete_body)) },
-            confirmButton = {
-                ExpressiveTextButton(onClick = { deleteTarget = null; onDelete(bookmark) }, destructive = true) {
-                    Text(stringResource(R.string.delete))
-                }
-            },
-            dismissButton = {
-                ExpressiveTextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.cancel)) }
-            },
+        AppConfirmRemovalDialog(
+            title = stringResource(R.string.delete_title, bookmark.title),
+            confirmLabel = stringResource(R.string.delete_permanently),
+            message = stringResource(R.string.delete_body, state.entries.count { it.bookmarkId == bookmark.id }),
+            busy = state.folderSaving || state.transferBusy,
+            onConfirm = { deleteTarget = null; onDelete(bookmark) },
+            onDismiss = { deleteTarget = null },
         )
     }
     if (showAbout) {

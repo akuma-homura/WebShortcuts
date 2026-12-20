@@ -29,9 +29,9 @@
     <string name="edit_bookmark">编辑网站</string>
     <string name="refresh_icon">重新获取图标</string>
     <string name="update_shortcut">更新桌面快捷方式</string>
-    <string name="delete_bookmark">删除网站</string>
-    <string name="delete_title">删除“%1$s”？</string>
-    <string name="delete_body">这会删除本机收藏与已保存的图标。现有桌面快捷方式将停用；如仍显示，可在桌面长按移除。</string>
+    <string name="delete_bookmark">彻底删除收藏</string>
+    <string name="delete_title">彻底删除“%1$s”？</string>
+    <string name="delete_body">这些收藏共出现在 %1$d 个位置。所有放置、图标和本地网页文件将一并删除，桌面快捷方式将停用。此操作无法撤销。</string>
     <string name="cancel">取消</string>
     <string name="delete">删除</string>
     <string name="close">关闭</string>

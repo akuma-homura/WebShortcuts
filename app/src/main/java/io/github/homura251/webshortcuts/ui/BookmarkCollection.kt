@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
@@ -92,6 +92,7 @@ internal fun BookmarkCollection(
     onDelete: (BookmarkItem) -> Unit,
     onClearRefreshSummary: () -> Unit,
     tagActions: TagActions = TagActions(),
+    selectionActions: SelectionActions = SelectionActions(),
     onShowTagFilter: () -> Unit = {},
     onShowSorting: () -> Unit = {},
     onImportLocal: () -> Unit = {},
@@ -106,16 +107,8 @@ internal fun BookmarkCollection(
     onAddTagToBookmark: (String, String) -> Unit = { _, _ -> },
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    val filtered = remember(state.bookmarks, state.tags, state.query, state.tagFilter, state.sorting, state.sourceFilter, state.activeFolder, locale) {
-        LibraryOrdering.bookmarks(LibrarySnapshot(state.bookmarks, state.tags), state.query, state.tagFilter, state.sorting, locale)
-            .filter { state.activeFolder == null || it.folderId == state.activeFolder?.id }
-            .filter {
-                when (state.sourceFilter) {
-                    SourceFilter.ALL -> true
-                    SourceFilter.WEB -> !it.isLocal
-                    SourceFilter.LOCAL -> it.isLocal
-                }
-            }
+    val filtered = remember(state.bookmarks, state.entries, state.tags, state.scope, state.sorting, locale) {
+        state.scope.rowsIn(state.library, state.sorting, locale)
     }
     val orderedTags = remember(state.bookmarks, state.tags, state.sorting, locale) {
         LibraryOrdering.tags(LibrarySnapshot(state.bookmarks, state.tags), state.sorting, locale)
@@ -134,33 +127,35 @@ internal fun BookmarkCollection(
     val canDrag = displayed.isNotEmpty() && state.canNavigate
     val gridState = rememberLazyGridState()
     val drag = rememberBookmarkDragState(gridState, displayedIds, canDrag, inlineOrder, sortActions) { id ->
-        displayed.firstOrNull { it.id == id }?.let(tagActions.select)
+        displayed.firstOrNull { it.id == id }?.let { selectionActions.toggle(it.key) }
     }
     val draggingBookmark = drag.draggedId != null
     val ungrouped = state.inFolder && state.activeFolder?.id == null
     val folderName = if (ungrouped) stringResource(R.string.folder_ungrouped)
         else state.activeFolder?.id?.let { id -> state.folders.firstOrNull { it.id == id }?.name }
     val scopedSearch = folderName != null && (state.query.isNotBlank() || state.tagFilter.active || state.sourceFilter != SourceFilter.ALL)
-    val children = remember(state.folders, state.activeFolder, state.sorting, state.bookmarks, locale) {
+    val children = remember(state.folders, state.activeFolder, state.sorting, state.entries, locale) {
         if (state.activeFolder?.id == null) emptyList()
-        else LibraryOrdering.folders(LibrarySnapshot(state.bookmarks, state.tags, state.folders), state.sorting, locale)
+        else LibraryOrdering.folders(state.library, state.sorting, locale)
             .filter { it.parentId == state.activeFolder?.id }
     }
-    val folderCounts = remember(state.bookmarks) { LibraryOrdering.folderCounts(state.bookmarks) }
+    val folderCounts = remember(state.entries) { LibraryOrdering.folderCounts(state.entries) }
     val childCounts = remember(state.folders) { state.folders.groupingBy { it.parentId }.eachCount() }
-    val scopeBookmarks = remember(state.bookmarks, state.activeFolder) {
-        state.bookmarks.filter { state.activeFolder == null || it.folderId == state.activeFolder?.id }
+    val scopeBookmarks = remember(state.bookmarks, state.entries, state.activeFolder) {
+        if (!state.inFolder) state.bookmarks
+        else BookmarkScope(folder = state.activeFolder).rowsIn(state.library).map { it.item }
     }
 
     val folderOrder = state.reorder?.takeIf { it.inline && it.target == OrderTarget.FOLDERS }
     val folderDrag = rememberFolderDragState(
         gridState, state.folders, children, state.canNavigate, folderOrder, sortActions, onMoveFolder,
-    )
+    ) { selectionActions.toggle(SelectionKey.Folder(it)) }
     fun moveBookmark(id: String, folderId: String?) {
-        if (displayed.any { it.id == id && it.folderId != folderId }) onMoveBookmarkToFolder(id, folderId)
+        if (displayed.any { it.id == id && it.entry?.folderId != folderId }) onMoveBookmarkToFolder(id, folderId)
     }
     fun addTag(id: String, tagId: String) {
-        if (displayed.any { it.id == id && tagId !in it.tagIds }) onAddTagToBookmark(id, tagId)
+        val item = displayed.firstOrNull { it.id == id }?.item ?: return
+        if (tagId !in item.tagIds) onAddTagToBookmark(item.id, tagId)
     }
     AppBookmarkGrid(columns, gridState, state.reorder == null, drag, folderDrag) {
         if (state.error != null) {
@@ -187,7 +182,10 @@ internal fun BookmarkCollection(
                     AppFolderEntry(
                         title = child.name, count = folderCounts[child.id] ?: 0,
                         childCount = childCounts[child.id] ?: 0,
-                        index = index, size = children.size, enabled = state.canNavigate,
+                        index = index, size = children.size, enabled = state.canSelect,
+                        selected = SelectionKey.Folder(child.id) in state.selection,
+                        selecting = state.selectionMode,
+                        onSelect = { selectionActions.toggle(SelectionKey.Folder(child.id)) },
                         onOpen = { onOpenFolder(FolderRoute(child.id)) },
                         modifier = Modifier.appFolderDragRow(folderDrag, child.id, bookmarkHover = drag.hoveredKey == key)
                             .libraryDropTarget(drag, key) { id -> moveBookmark(id, child.id) },
@@ -247,6 +245,7 @@ internal fun BookmarkCollection(
                     val targets: @Composable () -> Unit = {
                         AppLibraryDropTargets(
                             drag = drag,
+                            canUnlink = state.activeFolder?.id != null,
                             folders = state.folders,
                             tags = orderedTags,
                             selectedTags = state.tagFilter.ids,
@@ -434,28 +433,32 @@ internal fun BookmarkCollection(
                         }
                     }
                 }
-                items(displayed, key = { it.id }, contentType = { "bookmark" }) { bookmark ->
-                    val moving = drag.draggedId == bookmark.id
-                    val index = displayedIds.indexOf(bookmark.id)
+                itemsIndexed(displayed, key = { _, row -> row.id }, contentType = { _, _ -> "bookmark" }) { index, row ->
+                    val bookmark = row.item
+                    val moving = drag.draggedId == row.id
+                    val selectLabel = stringResource(R.string.library_select)
                     val upLabel = stringResource(R.string.organize_up)
                     val downLabel = stringResource(R.string.organize_down)
                     val position = stringResource(R.string.organize_position, index + 1, displayed.size)
-                    val placement = appBookmarkPlacement(moving) { drag.translation(bookmark.id) }
+                    val placement = appBookmarkPlacement(moving) { drag.translation(row.id) }
 
                     fun moveAccessibly(toIndex: Int): Boolean {
                         if (!sortActions.beginDrag(displayedIds)) return false
-                        sortActions.move(bookmark.id, toIndex)
+                        sortActions.move(row.id, toIndex)
                         sortActions.save()
                         return true
                     }
                     BookmarkCard(
                         bookmark = bookmark,
+                        rowId = row.id,
                         iconResolver = iconResolver,
                         refreshing = bookmark.id in state.refreshingIds,
                         refreshMessage = state.refreshMessages[bookmark.id],
                         onOpen = { onOpen(bookmark) },
                         onPin = { onPin(bookmark) },
-                        onEdit = { onEdit(bookmark) },
+                        onEdit = {
+                            if (row.entry == null) onEdit(bookmark) else selectionActions.editEntry(row.id)
+                        },
                         onRefresh = { onRefresh(bookmark) },
                         onUpdateShortcut = { onUpdateShortcut(bookmark) },
                         onDelete = { onDelete(bookmark) },
@@ -469,10 +472,10 @@ internal fun BookmarkCollection(
                         },
                         onEditTags = { tagActions.edit(bookmark) },
                         onDropTag = ::addTag,
-                        onLongClick = if (state.selectionMode) ({ tagActions.select(bookmark) }) else null,
+                        onLongClick = if (state.selectionMode) ({ selectionActions.toggle(row.key) }) else null,
                         selectionMode = state.selectionMode,
-                        selected = bookmark.id in state.selectedIds,
-                        onSelect = { tagActions.select(bookmark) },
+                        selected = row.key in state.selection,
+                        onSelect = { selectionActions.toggle(row.key) },
                         interactionBlocked = state.transferBusy || state.tagSaving || state.folderSaving || state.reorder != null,
                         browserName = browserLabel(bookmark.browserPackage, state.browsers),
                         dragging = moving,
@@ -480,6 +483,7 @@ internal fun BookmarkCollection(
                         modifier = placement.semantics {
                             stateDescription = position
                             customActions = if (!canDrag) emptyList() else buildList {
+                                add(CustomAccessibilityAction(selectLabel) { selectionActions.toggle(row.key); true })
                                 if (index > 0) add(CustomAccessibilityAction(upLabel) { moveAccessibly(index - 1) })
                                 if (index < displayed.lastIndex) add(CustomAccessibilityAction(downLabel) { moveAccessibly(index + 1) })
                             }

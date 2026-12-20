@@ -1,8 +1,25 @@
 <resources>
-    <string name="folder_move_action">移动到…</string>
-    <string name="folder_move_title">移动「%1$s」</string>
     <string name="folder_move_top">顶层</string>
     <string name="folder_move_hint">点选新位置即可移动整个文件夹。子文件夹、收藏和标签都会保留。</string>
     <string name="folder_move_current">当前位置</string>
     <string name="folder_move_conflict">这里已有同名文件夹</string>
+    <string name="library_select">选择</string>
+    <string name="library_select_hint">点选要整理的项目</string>
+    <string name="library_rename">重命名</string>
+    <string name="library_add">添加到</string>
+    <string name="library_more">更多</string>
+    <string name="library_remove">移除</string>
+    <string name="library_unlink">移出</string>
+    <string name="unlink_entry">移出此文件夹</string>
+    <string name="library_remove_title">移除所选项目？</string>
+    <string name="delete_permanently">彻底删除</string>
+    <string name="selection_size">%1$d 项</string>
+    <string name="library_add_to_folder">添加到文件夹</string>
+    <string name="library_delete_count">彻底删除 %1$d 条收藏？</string>
+    <string name="folder_create_apply">新建顶层文件夹并立即放入所选项目</string>
+    <string name="folder_add_count">将 %1$d 项添加到文件夹</string>
+    <string name="folder_keep_existing">保留原有位置</string>
+    <string name="editor_multiple_locations">已放置在 %1$d 个位置</string>
+    <string name="editor_add_location">添加到文件夹，保留全部原有位置</string>
+    <string name="editor_this_location">仅调整当前位置。共 %1$d 处共享此收藏。</string>
 </resources>

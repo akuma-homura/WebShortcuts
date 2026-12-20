@@ -34,7 +34,10 @@ public final class TransferFixtureProvider extends ContentProvider {
                 if (!file.delete()) throw new IllegalStateException("Cannot reset transfer fixtures");
             }
         } else if ("seed".equals(method)) {
-            String html = "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF='https://example.test/?a=1&amp;b=2'>导入 &lt;标题&gt;</A></DL>";
+            String link = "<DT><A HREF='https://example.test/?a=1&amp;b=2'>导入 &lt;标题&gt;</A>";
+            String html = "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>" + link
+                    + "<DT><H3>Work</H3><DL>" + link + link
+                    + "<DT><H3>资料</H3><DL>" + link + "</DL></DL></DL>";
             try (FileOutputStream output = new FileOutputStream(new File(directory(), "input.html"))) {
                 output.write(html.getBytes(StandardCharsets.UTF_8));
             } catch (IOException failure) {

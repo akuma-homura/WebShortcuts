@@ -198,7 +198,8 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                     (if (result.addedTags > 0) "，新增 ${result.addedTags} 个标签" else "") +
                     (if (result.tagUpdatedBookmarks > 0) "，为 ${result.tagUpdatedBookmarks} 条收藏补充标签" else "") +
                     (if (result.addedFolders > 0) "，新增 ${result.addedFolders} 个文件夹" else "") +
-                    "，跳过 ${result.skippedDuplicates} 条重复、${result.skippedInvalid} 条无效书签。"
+                    (if (result.addedEntries > 0) "，新增 ${result.addedEntries} 处放置" else "") +
+                    "，合并 ${result.skippedDuplicates} 条重复，跳过 ${result.skippedInvalid} 条无效书签。"
                 runCatching { manager.discard(preparedToken) }
                 token = null
                 mutableState.update { it.copy(message = message, warnings = result.warnings) }
@@ -244,7 +245,8 @@ class TransferViewModel(application: Application, private val saved: SavedStateH
                 val result = manager.writeExport(preparedToken, uri, ::progress)
                 runCatching { manager.discard(preparedToken) }
                 token = null
-                mutableState.update { it.copy(message = "已导出 ${result.itemCount} 条收藏。",
+                val unit = if (result.format == TransferFormat.BOOKMARKS_HTML) "条在线书签" else "条收藏"
+                mutableState.update { it.copy(message = "已导出 ${result.itemCount} $unit。",
                     warnings = buildList {
                         if (result.missingImages > 0) add("${result.missingImages} 份图像不可读取，备份保留了收藏及可用图片")
                         if (result.skippedLocalFiles > 0) add("HTML 书签不包含 ${result.skippedLocalFiles} 个本地网页，请用 ZIP 完整备份保存离线文件")

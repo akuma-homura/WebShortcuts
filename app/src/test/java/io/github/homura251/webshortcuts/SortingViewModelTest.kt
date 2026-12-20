@@ -1,5 +1,6 @@
 package io.github.homura251.webshortcuts
 
+import io.github.homura251.webshortcuts.ui.SelectionKey
 import androidx.lifecycle.*
 import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.data.*
@@ -48,7 +49,7 @@ class SortingViewModelTest {
         vm.beginReorder(OrderTarget.BOOKMARKS)
         assertNotNull(vm.state.value.reorder)
         vm.setQuery("blocked"); vm.setTagFilter(TagFilter(untagged = true))
-        vm.setSorting(LibrarySortPreferences()); vm.add(); vm.select(items[0]); vm.createTag("Blocked"); vm.refreshAll()
+        vm.setSorting(LibrarySortPreferences()); vm.add(); vm.select(SelectionKey.Bookmark(items[0].id)); vm.createTag("Blocked"); vm.refreshAll()
         assertEquals("", vm.state.value.query)
         assertEquals(TagFilter(), vm.state.value.tagFilter)
         assertEquals(manual, vm.state.value.sorting)
@@ -139,7 +140,7 @@ class SortingViewModelTest {
     @Test fun selectionLocksSortingAndQueuedSaveCannotCrossATransfer() = runBlocking {
         seed()
         val vm = vm()
-        vm.select(items[0]); vm.setSorting(manual)
+        vm.select(SelectionKey.Bookmark(items[0].id)); vm.setSorting(manual)
         assertEquals(LibrarySortPreferences(), vm.state.value.sorting)
         vm.cancelSelection(); vm.setSorting(manual); vm.beginReorder(OrderTarget.BOOKMARKS); vm.moveReorder("site-4", 0)
         application.container.mutationMutex.lock()
@@ -244,7 +245,7 @@ class SortingViewModelTest {
         assertFalse(vm.beginBookmarkDrag(ids + ids.first()))
         assertFalse(vm.beginBookmarkDrag(ids.dropLast(1) + "missing"))
         assertNull(vm.state.value.reorder)
-        vm.select(items[0])
+        vm.select(SelectionKey.Bookmark(items[0].id))
         assertFalse(vm.beginBookmarkDrag(ids))
         vm.cancelSelection()
         vm.add()
@@ -261,7 +262,7 @@ class SortingViewModelTest {
         vm.setSourceFilter(SourceFilter.LOCAL)
         vm.setSorting(manual)
         vm.add()
-        vm.select(items[0])
+        vm.select(SelectionKey.Bookmark(items[0].id))
         assertEquals(ids, vm.state.value.reorder!!.orderedIds)
         assertEquals("", vm.state.value.query)
         assertEquals(TagFilter(), vm.state.value.tagFilter)

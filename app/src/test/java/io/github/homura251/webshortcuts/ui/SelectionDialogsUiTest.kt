@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderManager
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.ui.theme.WebShortcutsTheme
 import org.junit.Assert.assertEquals
@@ -20,7 +20,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w320dp-h800dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class AppFolderManagerUiTest {
+class SelectionDialogsUiTest {
     @get:Rule val compose = createComposeRule()
 
     private var folders by mutableStateOf(listOf(
@@ -36,35 +36,54 @@ class AppFolderManagerUiTest {
     private var error by mutableStateOf<String?>(null)
     private val moves = mutableListOf<Pair<String, String?>>()
 
-    private fun openMove() {
+    private fun openMove(vararg additional: String) {
+        val selection = (listOf("source") + additional).mapTo(linkedSetOf(), SelectionKey::Folder)
         compose.setContent {
             WebShortcutsTheme(dynamicColor = false) {
-                if (!dismissed) AppFolderManager(
-                    folders = folders, counts = emptyMap(), busy = busy, error = error,
-                    onRename = { _, _ -> }, onDelete = {}, onClearError = { error = null }, onDismiss = { dismissed = true },
-                    onMoveFolder = { id, parent ->
-                        moves += id to parent
+                val state = HomeUiState(loading = false, folders = folders, selection = selection, selectionMode = true,
+                    page = HomePage.FOLDERS, folder = FolderRoute("home"), folderSaving = busy, folderError = error)
+                if (!dismissed) SelectionDialogs(
+                    SelectionDialog.MOVE, state, LibrarySelection(selection, state.library), folders, emptyMap(),
+                    FolderActions(), SelectionActions(move = { destination ->
+                        moves += "source" to (destination as? FolderDestination.Existing)?.id
                         error = null
                         busy = true
-                    },
+                    }),
+                    onDismiss = { dismissed = true },
                 )
             }
         }
-        compose.onNodeWithTag("folder_manager_query").performTextInput("Reading")
-        compose.onNodeWithTag("folder_actions_source").performClick()
-        compose.onNodeWithTag("folder_move_source").performClick()
     }
 
-    @Test fun pickerExcludesSubtreeAndKeepsCurrentAndConflictingParentsDisabled() {
+    @Test fun pickerDisablesSubtreeAndKeepsCurrentAndConflictingParentsDisabled() {
         openMove()
         compose.onNodeWithTag("folder_select_home").assertIsSelected().assertIsNotEnabled()
         compose.onNodeWithTag("folder_select_conflict").assertIsNotEnabled()
         compose.onNodeWithTag("folder_search").performTextInput("Work")
-        compose.onNodeWithTag("folder_select_source").assertDoesNotExist()
-        compose.onNodeWithTag("folder_select_child").assertDoesNotExist()
+        compose.onNodeWithTag("folder_select_source").assertIsNotEnabled()
+        compose.onNodeWithTag("folder_select_child").assertIsNotEnabled()
         compose.onNodeWithTag("folder_select_home").assertIsNotEnabled()
         compose.onNodeWithTag("folder_cancel").performClick()
-        compose.onNodeWithTag("folder_manager_query").assertTextContains("Reading")
+        compose.onNodeWithTag("folder_list").assertDoesNotExist()
+        assertTrue(dismissed)
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test fun everySelectedSubtreeIsUnavailableEvenWhenSearching() {
+        folders = folders + BookmarkFolder("leaf", "Letters", "target")
+        openMove("target")
+        compose.onNodeWithTag("folder_search").performTextInput("Later")
+        compose.onNodeWithTag("folder_select_target").assertIsNotEnabled()
+        compose.onNodeWithTag("folder_select_leaf").assertIsNotEnabled()
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test fun conflictingSelectionCannotBypassTheCheckByCreatingANewDestination() {
+        openMove("duplicate")
+        compose.onNodeWithTag("folder_error").assertTextContains("重名", substring = true)
+        compose.onNodeWithTag("folder_clear").assertIsNotEnabled()
+        compose.onNodeWithTag("folder_search").performTextInput("New target")
+        compose.onNodeWithTag("folder_create").assertIsNotEnabled()
         assertTrue(moves.isEmpty())
     }
 
@@ -77,10 +96,7 @@ class AppFolderManagerUiTest {
             folders = folders.map { if (it.id == "source") it.copy(parentId = null) else it }
         }
         compose.onNodeWithTag("folder_cancel").assertIsNotEnabled()
-        compose.runOnIdle { busy = false }
-        compose.onNodeWithTag("folder_list").assertDoesNotExist()
-        compose.onNodeWithTag("folder_manager_list").assertDoesNotExist()
-        assertTrue(dismissed)
+        compose.onNodeWithTag("folder_select_target").assertIsNotEnabled()
     }
 
     @Test fun rootConflictIsDisabledAndAFailedMoveCanBeRetriedWithoutLosingSearch() {
@@ -100,12 +116,8 @@ class AppFolderManagerUiTest {
             assertEquals(listOf("source" to "target", "source" to "target"), moves)
             busy = false
         }
-        compose.onNodeWithTag("folder_list").assertExists()
-        compose.runOnIdle {
-            folders = folders.map { if (it.id == "source") it.copy(parentId = "target") else it }
-        }
+        compose.onNodeWithTag("folder_cancel").performClick()
         compose.onNodeWithTag("folder_list").assertDoesNotExist()
-        compose.onNodeWithTag("folder_manager_list").assertDoesNotExist()
         assertTrue(dismissed)
     }
 }

@@ -3,6 +3,7 @@ package io.github.homura251.webshortcuts.transfer
 import io.github.homura251.webshortcuts.data.BookmarkCodec
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibraryFolders
@@ -67,6 +68,8 @@ data class ImportPreview(
     val replacementGroupNames: List<String> = groupNames,
     val availableFolders: List<BookmarkFolder> = emptyList(),
     val sourceDuplicates: Int = 0,
+    val newEntryCount: Int = 0,
+    val replacementEntryCount: Int = 0,
     val mergeTooLarge: Boolean = false,
     val replaceTooLarge: Boolean = false,
 ) {
@@ -95,6 +98,7 @@ data class ImportResult(
     val addedTags: Int = 0,
     val tagUpdatedBookmarks: Int = 0,
     val addedFolders: Int = 0,
+    val addedEntries: Int = 0,
 )
 
 internal data class ParsedImport(
@@ -106,6 +110,7 @@ internal data class ParsedImport(
     val warnings: List<String> = emptyList(),
     val tags: List<BookmarkTag> = emptyList(),
     val folders: List<BookmarkFolder> = emptyList(),
+    val entries: List<FolderEntry> = emptyList(),
 )
 
 internal data class PreparedImport(

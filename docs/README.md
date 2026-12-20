@@ -5,7 +5,8 @@
 ## 维护指南
 
 - [架构与实现约束](ARCHITECTURE.md) 涵盖数据迁移、备份恢复、桌面快捷方式和网页路由。
-- [v1.5.5 文件夹与标签](FOLDERS-v1.5.5.md) 说明收藏位置和多选标签的关系。
+- [v1.6 文件夹与多位置收藏](FOLDERS-v1.6.md) 说明就地管理、迁移、排序与导入合并。
+- [自动验证与真机验收清单](ACCEPTANCE.md) 涵盖设备手势、辅助功能和兼容性检查。
 - [界面设计](EXPRESSIVE-DESIGN.md) 和 [应用图标](APP-ICON.md) 记录组件与图形规范。
 - [隐私说明](PRIVACY.md) 介绍数据存储和网络访问。
 
@@ -16,7 +17,7 @@
 | 阶段 | 文档 |
 | --- | --- |
 | v1.1 | [图标管理与桌面同步需求](PRD-v1.1.zh-CN.md) |
-| v1.2 至 v1.5 | [自动验证与真机验收清单](ACCEPTANCE.md) |
 | v1.5 | [实施与验证](IMPLEMENTATION-v1.5.md) |
 | v1.5.4 | [文件夹页面与底部导航](FOLDERS-v1.5.4.md) |
+| v1.5.5 | [文件夹与标签](FOLDERS-v1.5.5.md) |
 | CI #143 | [触控收藏库设计](TOUCH-UNIFIED-CI143.md) · [本地验收记录](TOUCH-UNIFIED-CI143-VERIFICATION.md) |

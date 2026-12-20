@@ -20,6 +20,7 @@ import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
@@ -112,6 +113,32 @@ class HomeDragSortUiTest {
         assertEquals(listOf("site-1", "site-0", "site-2", "site-3"), fixture.ids)
         assertEquals(1, fixture.commits)
         assertFalse(fixture.home.selectionMode)
+        assertTrue(fixture.opened.isEmpty())
+    }
+
+    @Test fun duplicateCardsDragAndSelectIndependentlyByEntryId() {
+        val rows = listOf(
+            FolderEntry("first", "site-0", "work", 0),
+            FolderEntry("second", "site-0", "work", 1),
+            FolderEntry("third", "site-1", "work", 2),
+            FolderEntry("other", "site-0", "other", 0),
+        )
+        val fixture = show(count = 2, layout = LayoutMode.GRID,
+            folders = listOf(BookmarkFolder("work", "Work"), BookmarkFolder("other", "Other")),
+            folder = FolderRoute("work"), entries = rows)
+        val target = revealCard("second")
+        hold("first")
+        assertEquals(listOf("first", "second", "third"), fixture.startedOrders.single())
+        moveTo(target)
+        release()
+        assertEquals(listOf("second", "first", "third"), fixture.ids)
+        assertEquals(rows.last(), fixture.home.library.entriesIn("other").single())
+        assertEquals(records.take(2), fixture.home.bookmarks)
+        assertEquals(1, fixture.commits)
+        hold("second")
+        release()
+        assertEquals(listOf("second"), fixture.selected)
+        assertEquals(1, fixture.commits)
         assertTrue(fixture.opened.isEmpty())
     }
 
@@ -316,9 +343,12 @@ class HomeDragSortUiTest {
         filter: TagFilter = TagFilter(),
         widthDp: Int = 360,
         folders: List<BookmarkFolder> = emptyList(),
+        folder: FolderRoute? = null,
+        entries: List<FolderEntry> = emptyList(),
     ): Fixture {
         val fixture = Fixture(HomeUiState(
             loading = false, bookmarks = items, tags = tags, folders = folders, tagFilter = filter, sorting = sorting,
+            entries = entries, folder = folder, page = if (folder == null) HomePage.BOOKMARKS else HomePage.FOLDERS,
         ))
         compose.setContent {
             WebShortcutsTheme(dynamicColor = false) {
@@ -330,13 +360,12 @@ class HomeDragSortUiTest {
                         onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                         onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
                         appearance = AppearancePreferences(layoutMode = layout), sortActions = fixture.actions,
-                        tagActions = TagActions(
-                            select = { item ->
-                                assertNull(fixture.home.reorder)
-                                fixture.selected += item.id
-                            },
-                            toggleFilter = { fixture.filters += it },
-                        ),
+                        selectionActions = SelectionActions(toggle = { key ->
+                            assertNull(fixture.home.reorder)
+                            fixture.selected += if (folder == null) (key as SelectionKey.Bookmark).bookmarkId
+                                else (key as SelectionKey.Entry).entryId
+                        }),
+                        tagActions = TagActions(toggleFilter = { fixture.filters += it }),
                         onAddTagToBookmark = { id, tag ->
                             assertNull(fixture.home.reorder)
                             fixture.addedTags += id to tag
@@ -395,12 +424,14 @@ class HomeDragSortUiTest {
         var saveCalls = 0
         val startedOrders = mutableListOf<List<String>>()
         var commits = 0
-        val ids: List<String> get() = home.bookmarks.map { it.id }
+        val ids: List<String> get() = home.activeFolder?.id?.let { id ->
+            home.library.entriesIn(id).map { it.entryId }
+        } ?: home.bookmarks.map { it.id }
         val actions = SortActions(
             beginDrag = { visible ->
                 startedOrders += visible.toList()
                 home = home.copy(reorder = ReorderUiState(
-                    OrderTarget.BOOKMARKS, ids, visible, inline = true, initialOrder = visible,
+                    OrderTarget.BOOKMARKS, ids, visible, inline = true, initialOrder = visible, folder = home.activeFolder,
                 ))
                 true
             },
@@ -415,8 +446,12 @@ class HomeDragSortUiTest {
                 val draft = home.reorder!!
                 if (draft.orderedIds != draft.initialOrder) {
                     commits++
+                    val folderId = draft.folder?.id
                     home = home.copy(
-                        bookmarks = LibraryOrdering.reorder(home.bookmarks, BookmarkItem::id, draft.baseOrder, draft.orderedIds),
+                        bookmarks = if (folderId != null) home.bookmarks else
+                            LibraryOrdering.reorder(home.bookmarks, BookmarkItem::id, draft.baseOrder, draft.orderedIds),
+                        entries = if (folderId == null) home.entries else
+                            LibraryOrdering.reorderEntries(home.library, folderId, draft.baseOrder, draft.orderedIds),
                         sorting = home.sorting.copy(bookmarks = BookmarkSortField.MANUAL),
                         reorder = null,
                     )

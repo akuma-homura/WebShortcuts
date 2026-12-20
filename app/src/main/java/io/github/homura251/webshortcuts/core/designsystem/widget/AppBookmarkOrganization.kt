@@ -29,6 +29,8 @@ import io.github.homura251.webshortcuts.ui.components.SectionHeader
 @Composable
 internal fun AppBookmarkOrganization(
     location: String,
+    placementCount: Int,
+    adding: Boolean,
     tags: List<BookmarkTag>,
     selectedTagIds: Set<String>,
     newTagNames: List<String>,
@@ -43,7 +45,11 @@ internal fun AppBookmarkOrganization(
             ConnectedActionItem(
                 index = 0, count = 1,
                 title = location,
-                supporting = stringResource(R.string.folder_location),
+                supporting = when {
+                    adding -> stringResource(R.string.editor_add_location)
+                    placementCount > 1 -> stringResource(R.string.editor_this_location, placementCount)
+                    else -> stringResource(R.string.folder_location)
+                },
                 icon = AppSymbols.Folder,
                 enabled = enabled,
                 onClick = onChooseFolder,
