@@ -3,6 +3,7 @@ package io.github.homura251.webshortcuts.transfer
 import io.github.homura251.webshortcuts.data.BookmarkCodec
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.UrlNormalizer
@@ -16,18 +17,22 @@ import org.jsoup.parser.StreamParser
 
 /** Netscape bookmark HTML only. Parsing never loads a resource or executes document content. */
 internal object BookmarkHtmlCodec {
+    const val MAX_HTML_BYTES = 4 * 1024 * 1024
+
     fun decode(bytes: ByteArray, now: Long = System.currentTimeMillis(), checkpoint: () -> Unit = {}): ParsedImport {
-        require(bytes.size <= BookmarkCodec.MAX_JSON_BYTES) { "HTML 书签文件不能超过 4 MiB" }
+        require(bytes.size <= MAX_HTML_BYTES) { "HTML 书签文件不能超过 4 MiB" }
         val text = decodeText(bytes).removePrefix("\uFEFF")
         require(Regex("(?i)<!DOCTYPE\\s+NETSCAPE-Bookmark-file-1").containsMatchIn(text) ||
             (Regex("(?i)<dl\\b").containsMatchIn(text) && Regex("(?i)<dt\\b").containsMatchIn(text))) {
             "请选择浏览器导出的 HTML 书签文件或 WebShortcuts ZIP 备份"
         }
-        val items = mutableListOf<BookmarkItem>()
-        val seenUrls = mutableSetOf<String>()
+        val items = linkedMapOf<String, BookmarkItem>()
+        val entries = mutableListOf<FolderEntry>()
+        val positions = mutableMapOf<String, Int>()
+        var exportedByApp = false
         val grouping = HtmlImportGrouping()
         val folders = IdentityHashMap<Element, HtmlImportGrouping.FolderPath?>()
-        val pendingNames = IdentityHashMap<Element, String>()
+        val pendingFolders = IdentityHashMap<Element, HtmlImportGrouping.FolderPath?>()
         val nearestFolders = IdentityHashMap<Element, Element?>()
         val labelAncestors = IdentityHashMap<Element, Boolean>()
         var invalid = 0
@@ -69,7 +74,8 @@ internal object BookmarkHtmlCodec {
             var path = cursor?.let { folders[it] }
             missing.asReversed().forEach { current ->
                 val parent = containingFolder(current.parent())
-                parent?.let { pendingNames.remove(it) }?.let { path = grouping.child(path, it) }
+                parent?.let { pendingFolders.remove(it) }?.let { path = it }
+                path?.let(grouping::register)
                 folders[current] = path
             }
             return path
@@ -90,25 +96,41 @@ internal object BookmarkHtmlCodec {
                 val folder = containingFolder(element)
                 val path = folderPath(folder)
                 val name = element.normalName()
-                if (name == "h3" && folder != null) pendingNames[folder] = element.text()
+                if (name == "meta" && element.attr("name").equals("generator", true) &&
+                    element.attr("content") == "WebShortcuts") exportedByApp = true
+                if (name == "h3" && folder != null) {
+                    val label = if (exportedByApp) element.wholeText() else element.text()
+                    pendingFolders[folder] = grouping.child(path, label, exportedByApp,
+                        toolbar = element.attr("personal_toolbar_folder").equals("true", ignoreCase = true))
+                }
                 if (name == "a" && element.hasAttr("href")) try {
                     val href = element.attr("href").trim()
                     require(href.startsWith("https://", true) || href.startsWith("http://", true))
                     val url = UrlNormalizer.normalize(href)
-                    val title = element.text().trim().ifBlank { URI(url).host ?: "网站" }
+                    val label = if (exportedByApp) element.wholeText() else element.text()
+                    val title = label.trim().ifBlank { URI(url).host ?: "网站" }
                     val created = timestamp(element.attr("add_date")) ?: now
                     val item = BookmarkItem(title = title, url = url, selectedIconSource = IconSourceMode.AUTO,
                         createdAt = created, updatedAt = timestamp(element.attr("last_modified")) ?: created)
                     BookmarkCodec.validate(item)
-                    // A URL has one position. Keep its first valid record, including its folder.
-                    if (seenUrls.add(url)) items += item.copy(folderId = grouping.folderId(path, url))
-                    else duplicates++
+                    // Keep the first valid title but record every occurrence in document order.
+                    val canonical = items.getOrPut(url) { item }
+                    if (canonical !== item) duplicates++
+                    // A root link in our own export is explicitly unfiled. Browser exports retain
+                    // the existing optional domain grouping for links outside any source folder.
+                    if (path != null || !exportedByApp) {
+                        val folderId = grouping.folderId(path, url)
+                        val position = positions[folderId] ?: 0
+                        entries += FolderEntry(bookmarkId = canonical.id, folderId = folderId,
+                            position = position, createdAt = created)
+                        positions[folderId] = position + 1
+                    }
                 } catch (_: IllegalArgumentException) {
                     invalid++
                 }
                 if (name == "dl") {
                     folders.remove(element)
-                    pendingNames.remove(element)
+                    pendingFolders.remove(element)
                 }
                 // Keep inline descendants until their complete link/heading text has been read.
                 // All other completed nodes can be released, including empty/invalid-only folders.
@@ -118,27 +140,40 @@ internal object BookmarkHtmlCodec {
                 require(items.size <= BookmarkCodec.MAX_BOOKMARKS) { "HTML 书签超过 2000 条，请分批导入" }
             }
         }
-        return ParsedImport(items, invalidCount = invalid, duplicateCount = duplicates, folders = grouping.folders())
+        return ParsedImport(items.values.toList(), invalidCount = invalid, duplicateCount = duplicates,
+            folders = grouping.folders(), entries = entries)
     }
 
-    fun encode(items: List<BookmarkItem>, folders: List<BookmarkFolder> = emptyList()): ByteArray {
-        // A browser can read the folder tree, but only a ZIP can retain labels and local documents.
-        val websites = items.filterNot(BookmarkItem::isLocal)
-        BookmarkCodec.encode(LibrarySnapshot(websites.map { it.copy(tagIds = emptySet()) }, folders = folders))
-        val links = websites.groupBy { it.folderId }
+    fun encode(items: List<BookmarkItem>, folders: List<BookmarkFolder> = emptyList(),
+               entries: List<FolderEntry> = emptyList()): ByteArray {
+        val library = LibrarySnapshot(items.map { it.copy(tagIds = emptySet()) }, folders = folders, entries = entries)
+        BookmarkCodec.validate(library)
+        val websites = items.filterNot(BookmarkItem::isLocal).associateBy { it.id }
+        val unfiled = library.unfiled().filterNot(BookmarkItem::isLocal)
+        val links = entries.groupBy { it.folderId }
         val children = folders.groupBy { it.parentId }
         val html = buildString {
             append("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n")
+            append("<META NAME=\"generator\" CONTENT=\"WebShortcuts\">\n")
             append("<TITLE>WebShortcuts Bookmarks</TITLE>\n<H1>WebShortcuts</H1>\n")
             // Iterate instead of recursing, and keep indentation constant even for very deep paths.
             val stack = ArrayDeque<Iterator<BookmarkFolder>>()
             fun openList(parentId: String?) {
                 append("<DL><p>\n")
-                links[parentId].orEmpty().forEach { item ->
+                val rows = if (parentId == null) unfiled else links[parentId].orEmpty()
+                    .sortedBy { it.position }.mapNotNull { websites[it.bookmarkId] }
+                val occurrences = mutableMapOf<Pair<String, String>, Int>()
+                rows.forEach { item ->
+                    require(length <= MAX_HTML_BYTES) { "HTML 导出超过 4 MiB，请使用 ZIP 完整备份" }
                     append("    <DT><A HREF=\"").append(escape(item.url)).append('"')
                     if (item.createdAt > 0) append(" ADD_DATE=\"").append(item.createdAt / 1000).append('"')
                     if (item.updatedAt > 0) append(" LAST_MODIFIED=\"").append(item.updatedAt / 1000).append('"')
-                    append('>').append(escape(item.title)).append("</A>\n")
+                    val key = item.url to item.title
+                    val prior = occurrences[key] ?: 0
+                    occurrences[key] = prior + 1
+                    append('>').append(escape(item.title))
+                    appendDuplicateSpacing(prior)
+                    append("</A>\n")
                 }
                 stack.addLast(children[parentId].orEmpty().iterator())
             }
@@ -146,7 +181,9 @@ internal object BookmarkHtmlCodec {
             while (stack.isNotEmpty()) {
                 if (stack.last().hasNext()) {
                     val folder = stack.last().next()
-                    append("    <DT><H3>").append(escape(folder.name)).append("</H3>\n")
+                    append("    <DT><H3")
+                    if (HtmlImportGrouping.isToolbar(folder)) append(" PERSONAL_TOOLBAR_FOLDER=\"true\"")
+                    append('>').append(escape(folder.name)).append("</H3>\n")
                     openList(folder.id)
                 } else {
                     stack.removeLast()
@@ -154,8 +191,20 @@ internal object BookmarkHtmlCodec {
                 }
             }
         }.toByteArray(Charsets.UTF_8)
-        require(html.size <= BookmarkCodec.MAX_JSON_BYTES) { "HTML 导出超过 4 MiB，请使用 ZIP 完整备份" }
+        require(html.size <= MAX_HTML_BYTES) { "HTML 导出超过 4 MiB，请使用 ZIP 完整备份" }
         return html
+    }
+
+    // Edge coalesces identical URL + title pairs within a folder, regardless of ADD_DATE or ID.
+    // Trailing spaces distinguish the exported links without a visible suffix or any URL change.
+    // Using two kinds of space bounds the extra length to O(log n) even for thousands of copies.
+    // decode() trims both, so this never becomes part of a bookmark's shared title.
+    private fun StringBuilder.appendDuplicateSpacing(prior: Int) {
+        var ordinal = prior
+        while (ordinal > 0) {
+            append(if (ordinal % 2 == 1) ' ' else '\u00A0')
+            ordinal /= 2
+        }
     }
 
     private fun decodeText(bytes: ByteArray): String {

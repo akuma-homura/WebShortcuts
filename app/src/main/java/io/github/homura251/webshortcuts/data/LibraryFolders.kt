@@ -33,15 +33,19 @@ object LibraryFolders {
         folders.filter { it.parentId == parentId }
 
     /** Display only. Folder identity never depends on a path or its separators. */
-    fun path(folders: List<BookmarkFolder>, id: String): String {
+    fun path(folders: List<BookmarkFolder>, id: String): String =
+        ancestors(folders, id).joinToString(SEPARATOR) { it.name }
+
+    /** Root first, including the current folder. */
+    fun ancestors(folders: List<BookmarkFolder>, id: String): List<BookmarkFolder> {
         val byId = folders.associateBy { it.id }
-        val parts = mutableListOf<String>()
+        val parts = mutableListOf<BookmarkFolder>()
         var current = byId[id]
         while (current != null && parts.size < folders.size) {
-            parts += current.name
+            parts += current
             current = current.parentId?.let(byId::get)
         }
-        return parts.asReversed().joinToString(SEPARATOR)
+        return parts.asReversed()
     }
 
     /** Bound both work and storage per row, even when every folder is nested under the last. */
@@ -76,6 +80,30 @@ object LibraryFolders {
     fun descendantIds(folders: List<BookmarkFolder>, id: String): Set<String> =
         traverse(folders, id) - id
 
+    /** One walk computes the union, even when a search selected both a parent and a child. */
+    fun subtreeIds(folders: List<BookmarkFolder>, roots: Set<String>): Set<String> {
+        if (roots.isEmpty()) return emptySet()
+        val selected = roots.toMutableSet()
+        traverse(folders, null) { if (it.parentId in selected) selected += it.id }
+        return selected
+    }
+
+    /** The picker and the locked commit use the same rules, including root-level conflicts. */
+    class MoveTargets(folders: List<BookmarkFolder>, selected: Set<String>) {
+        private val forbidden = subtreeIds(folders, selected)
+        private val names = folders.filter { it.id in selected }.map { key(it.name) }.toSet()
+        private val conflicts = folders.filter { it.id !in selected && key(it.name) in names }
+            .mapTo(hashSetOf()) { it.parentId }
+        val duplicateNames = names.size != selected.size
+
+        fun error(parentId: String?): String? = when {
+            parentId in forbidden -> "不能将文件夹移动到自身或其子文件夹"
+            duplicateNames -> "所选文件夹中有重名，请先重命名"
+            parentId in conflicts -> "目标位置已存在同名文件夹"
+            else -> null
+        }
+    }
+
     // Traversing from the root also detects cycles in any disconnected component, regardless
     // of catalog order. Avoid recursion even for a fully nested 2,000-folder import.
     private inline fun traverse(
@@ -109,6 +137,15 @@ object LibraryFolders {
         }
         require(folders.all { it.parentId == null || it.parentId in ids }) { "找不到上级文件夹" }
         require(traverse(folders, null).size == folders.size) { "文件夹层级存在循环" }
-        require(library.bookmarks.all { it.folderId == null || it.folderId in ids }) { "收藏引用了不存在的文件夹" }
+        val bookmarks = library.bookmarks.mapTo(hashSetOf()) { it.id }
+        val entryIds = hashSetOf<String>()
+        val positions = hashSetOf<Pair<String, Int>>()
+        library.entries.forEach {
+            require(it.entryId.isNotBlank() && it.entryId.length <= 128 && it.entryId.none(Char::isISOControl)) { "放置 ID 无效" }
+            require(entryIds.add(it.entryId)) { "放置 ID 重复" }
+            require(it.bookmarkId in bookmarks && it.folderId in ids) { "放置引用了不存在的收藏或文件夹" }
+            require(it.position >= 0 && positions.add(it.folderId to it.position)) { "目录位置无效或重复" }
+            require(it.createdAt >= 0) { "放置时间无效" }
+        }
     }
 }

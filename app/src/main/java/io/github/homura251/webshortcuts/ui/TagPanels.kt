@@ -68,9 +68,6 @@ import io.github.homura251.webshortcuts.ui.theme.AppSpacing
 data class TagActions(
     val filter: (TagFilter) -> Unit = {},
     val toggleFilter: (String) -> Unit = {},
-    val select: (BookmarkItem) -> Unit = {},
-    val selectAll: () -> Unit = {},
-    val cancelSelection: () -> Unit = {},
     val edit: (BookmarkItem) -> Unit = {},
     val editEditor: () -> Unit = {},
     val editBatch: (Boolean) -> Unit = {},
@@ -128,15 +125,9 @@ internal fun ColumnScope.TagFilterContent(state: HomeUiState, onChange: (TagFilt
     val folder = state.activeFolder
     val scoped = folder != null || state.query.isNotBlank() || state.sourceFilter != SourceFilter.ALL
     // Show the choices available before applying tags. The panel's own query searches tag names only.
-    val candidates = remember(state.bookmarks, state.tags, state.query, state.sourceFilter, folder) {
+    val candidates = remember(state.bookmarks, state.entries, state.tags, state.query, state.sourceFilter, folder) {
         if (!scoped) state.bookmarks
-        else LibraryTags.filter(state.bookmarks, state.tags, state.query, TagFilter()).filter { item ->
-            (folder == null || item.folderId == folder.id) && when (state.sourceFilter) {
-                SourceFilter.ALL -> true
-                SourceFilter.WEB -> !item.isLocal
-                SourceFilter.LOCAL -> item.isLocal
-            }
-        }
+        else state.scope.copy(filter = TagFilter()).rowsIn(state.library).map { it.item }
     }
     val counts = remember(candidates) { LibraryOrdering.tagCounts(candidates) }
     val untagged = remember(candidates) { candidates.count { it.tagIds.isEmpty() } }

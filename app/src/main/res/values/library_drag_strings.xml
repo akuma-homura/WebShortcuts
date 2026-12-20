@@ -3,7 +3,7 @@
     <string name="library_drag_create_hint">长按松手多选，拖动排序或拖到右侧新建文件夹</string>
     <string name="library_drag_filtered_hint">长按松手多选，拖动排序仅调整当前结果</string>
     <string name="library_drag_new_folder">新建文件夹，也可拖入收藏</string>
-    <string name="library_folder_drag_hint">长按文件夹，拖到另一行中间移入，上下边缘排序</string>
+    <string name="library_folder_drag_hint">长按松手多选，拖到另一行中间移入，上下边缘排序</string>
     <string name="library_folder_drop_up">移到上一级</string>
     <string name="library_folder_drop_root">移到顶层</string>
     <string name="library_folder_drop_before">放到「%1$s」前面</string>

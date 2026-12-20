@@ -128,13 +128,18 @@ class MainActivity : ComponentActivity() {
                     onCreateFolderWithBookmark = viewModel::createFolderWithBookmark,
                     folderActions = io.github.homura251.webshortcuts.ui.FolderActions(
                         nameChange = viewModel::setNewFolderName,
-                        create = viewModel::createFolder, rename = viewModel::renameFolder, delete = viewModel::deleteFolder,
-                        moveSelected = viewModel::moveSelectedBookmarks, editorFolder = viewModel::setEditorFolderDestination,
+                        create = viewModel::createFolder, rename = viewModel::renameFolder,
+                        editorFolder = viewModel::setEditorFolderDestination,
                         moveFolder = viewModel::moveFolder,
+                    ),
+                    selectionActions = io.github.homura251.webshortcuts.ui.SelectionActions(
+                        begin = viewModel::beginSelection, toggle = viewModel::select, selectAll = viewModel::selectAll,
+                        cancel = viewModel::cancelSelection, move = viewModel::moveSelection, add = viewModel::addSelection,
+                        remove = viewModel::removeSelection, deletePermanently = viewModel::deleteSelectionPermanently,
+                        editEntry = viewModel::editEntry,
                     ),
                     tagActions = TagActions(
                         filter = viewModel::setTagFilter, toggleFilter = viewModel::toggleTagFilter,
-                        select = viewModel::select, selectAll = viewModel::selectAll, cancelSelection = viewModel::cancelSelection,
                         edit = viewModel::editTags, editEditor = viewModel::editEditorTags, editBatch = viewModel::editBatchTags,
                         toggle = viewModel::toggleEditorTag, toggleNew = viewModel::toggleNewTag,
                         removeSelected = viewModel::removeEditorTag,

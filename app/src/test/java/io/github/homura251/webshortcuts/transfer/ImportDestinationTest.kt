@@ -3,6 +3,7 @@ package io.github.homura251.webshortcuts.transfer
 import io.github.homura251.webshortcuts.data.BookmarkCodec
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibraryFolders
@@ -27,7 +28,7 @@ class ImportDestinationTest {
         val local = LibrarySnapshot(folders = listOf(root, target, docs))
         val selected = source.plan(local, ImportMode.MERGE, true, FolderDestination.Existing(target.id))
         assertEquals(listOf("Existing / WORK / Work", "Existing / WORK / DOCS"), selected.previewNames())
-        assertEquals(docs.id, selected.incoming.last().folderId)
+        assertEquals(docs.id, selected.entries.last().folderId)
         assertEquals(4, selected.folders.size)
         assertEquals(1, source.parsed.duplicateCount)
         assertTrue(selected.incoming.all { it.tagIds.isEmpty() })
@@ -35,33 +36,63 @@ class ImportDestinationTest {
 
         val onlyTarget = source.plan(local, ImportMode.MERGE, false, FolderDestination.New("  work  ", root.id))
         assertEquals(local.folders, onlyTarget.folders)
-        assertTrue(onlyTarget.incoming.all { it.folderId == target.id })
-        assertTrue(source.plan(local, ImportMode.REPLACE, false, null).incoming.all { it.folderId == null })
+        assertEquals(3, onlyTarget.entries.size)
+        assertTrue(onlyTarget.entries.all { it.folderId == target.id })
+        assertTrue(source.plan(local, ImportMode.REPLACE, false, null).entries.isEmpty())
         assertEquals(listOf("Work", "Docs"), source.parsed.folders.map { it.name })
     }
 
     @Test fun existingAccountsKeepDistinctPositionsAndTagsEvenIfTargetIsNew() {
         val first = BookmarkItem(title = "Local", url = "https://one.test/", browserPackage = "com.android.chrome",
-            folderId = "original", tagIds = setOf("a"))
-        val second = first.copy(id = "second", browserPackage = "org.mozilla.firefox", folderId = null, tagIds = setOf("b"))
+            tagIds = setOf("a"))
+        val second = first.copy(id = "second", browserPackage = "org.mozilla.firefox", tagIds = setOf("b"))
         val local = LibrarySnapshot(listOf(first, second), listOf(BookmarkTag("a", "阅读"), BookmarkTag("b", "Docs")),
-            listOf(BookmarkFolder("original", "Work")))
+            listOf(BookmarkFolder("original", "Work")), listOf(FolderEntry("local", first.id, "original", 0)))
         val target = FolderDestination.New("  阅读  ")
         val merged = source.plan(local, ImportMode.MERGE, true, target)
         assertEquals(local.tags, merged.tags)
         assertEquals(listOf(first, second), merged.retained)
-        assertEquals(listOf("阅读 / Docs"), merged.previewNames())
-        assertEquals(3, merged.folders.size)
+        assertEquals(listOf("阅读 / Work", "阅读 / Docs"), merged.previewNames())
+        assertEquals(4, merged.folders.size)
+        assertEquals(4, merged.entries.size)
+        assertEquals(3, merged.entries.count { it.bookmarkId == first.id })
+        assertTrue(merged.entries.none { it.bookmarkId == second.id })
         assertTrue(merged.incoming.single().tagIds.isEmpty())
-        val again = source.plan(merged.library, ImportMode.MERGE, false, FolderDestination.New("Ignored"))
+        val again = source.plan(merged.library, ImportMode.MERGE, true, target)
         assertEquals(merged.library, again.library)
         val replacement = source.plan(local, ImportMode.REPLACE, false, null)
         assertEquals(local.tags, replacement.tags)
         assertEquals(local.folders, replacement.folders)
         assertEquals(setOf("a", "b"), replacement.incoming.first().tagIds)
-        assertNull(replacement.incoming.first().folderId)
+        assertTrue(replacement.entries.isEmpty())
         assertTrue(replacement.incoming.last().tagIds.isEmpty())
         BookmarkCodec.validate(replacement.library)
+    }
+
+    @Test fun eachFolderFillsOnlyItsOwnDeficitAndRepeatedMergeWithFreshIdsIsACompleteNoOp() {
+        val original = BookmarkItem("site", "Keep", "https://example.test/", browserPackage = "org.mozilla.firefox",
+            customImagePath = "icons/custom/example.png", tagIds = setOf("tag"))
+        val folders = listOf(BookmarkFolder("a", "A"), BookmarkFolder("b", "B"))
+        fun source(copies: Int): PreparedImport {
+            val anchor = "<DT><A HREF='HTTPS://EXAMPLE.TEST:443'>Other title</A>"
+            val html = "<DL><DT><H3>a</H3><DL>${anchor.repeat(copies)}</DL><DT><H3>B</H3><DL>$anchor</DL></DL>"
+            return this.source.copy(parsed = BookmarkHtmlCodec.decode(html.toByteArray()))
+        }
+        for (localCount in 0..3) for (importCount in 1..3) {
+            val existing = List(localCount) { FolderEntry("local$it", original.id, "a", it) }
+            val local = LibrarySnapshot(listOf(original), listOf(BookmarkTag("tag", "Tag")), folders, existing)
+            val first = source(importCount).plan(local, ImportMode.MERGE, true, null)
+            assertEquals(listOf(original), first.library.bookmarks)
+            assertEquals(existing, first.entries.take(localCount))
+            val count = maxOf(localCount, importCount)
+            assertEquals((0 until count).toList(), first.library.entriesIn("a").map { it.position })
+            assertEquals(1, first.library.entriesIn("b").size)
+            assertEquals(count - localCount + 1, first.addedEntries)
+            assertTrue(first.entries.all { it.bookmarkId == original.id })
+            val again = source(importCount).plan(first.library, ImportMode.MERGE, true, null)
+            assertEquals(first.library, again.library)
+            assertEquals(0, again.addedEntries)
+        }
     }
 
     @Test fun renamedAutomaticGroupCannotRedirectTheDestinationOrCreateDuplicateIds() {
@@ -69,7 +100,7 @@ class ImportDestinationTest {
         val renamed = first.folders.first().copy(name = "Private")
         val local = LibrarySnapshot(folders = listOf(renamed))
         val automatic = source.plan(local, ImportMode.MERGE, true, null)
-        assertNotEquals(renamed.id, automatic.incoming.first().folderId)
+        assertNotEquals(renamed.id, automatic.entries.first().folderId)
         assertEquals(listOf("Work", "Docs"), automatic.previewNames())
         val replacement = source.plan(local, ImportMode.REPLACE, true, FolderDestination.Existing(renamed.id))
         BookmarkCodec.validate(replacement.library)
@@ -96,21 +127,25 @@ class ImportDestinationTest {
         val home = BookmarkFolder("root", "Old name")
         val staff = BookmarkFolder("local-staff", "Staff", home.id)
         val staffElsewhere = BookmarkFolder("other", "Staff")
-        val item = BookmarkItem(id = "same", title = "Existing", url = "https://one.test/", folderId = staffElsewhere.id)
-        val local = LibrarySnapshot(listOf(item), tags, listOf(home, staff, staffElsewhere))
+        val item = BookmarkItem(id = "same", title = "Existing", url = "https://one.test/")
+        val local = LibrarySnapshot(listOf(item), tags, listOf(home, staff, staffElsewhere),
+            listOf(FolderEntry("local", item.id, staffElsewhere.id, 0)))
         val parent = home.copy(name = "Different")
         val child = BookmarkFolder("staff", "STAFF", parent.id)
         val leaf = BookmarkFolder("leaf", "Docs", child.id)
         val empty = BookmarkFolder("empty", "Staff", leaf.id)
-        val incoming = item.copy(id = "new", folderId = leaf.id)
-        val duplicate = item.copy(folderId = child.id, tagIds = setOf("root"))
+        val incoming = item.copy(id = "new")
+        val duplicate = item.copy(tagIds = setOf("root"))
         val source = PreparedImport("zip", TransferFormat.BACKUP_ZIP,
-            ParsedImport(listOf(incoming, duplicate), tags = tags, folders = listOf(empty, leaf, child, parent)), emptyMap())
+            ParsedImport(listOf(incoming, duplicate), tags = tags, folders = listOf(empty, leaf, child, parent),
+                entries = listOf(FolderEntry("remote", duplicate.id, child.id, 0),
+                    FolderEntry("leaf", incoming.id, leaf.id, 0))), emptyMap())
         val merged = source.plan(local, ImportMode.MERGE, false, null)
         assertEquals(1, merged.updatedBookmarks)
         assertEquals(setOf("root"), merged.retained.single().tagIds)
-        assertEquals(staffElsewhere.id, merged.retained.single().folderId)
-        assertEquals("Old name / Staff / Docs", LibraryFolders.path(merged.folders, merged.incoming.single().folderId!!))
+        assertEquals(staffElsewhere.id, merged.entries.single { it.entryId == "local" }.folderId)
+        assertEquals(staff.id, merged.entries.single { it.entryId == "remote" }.folderId)
+        assertEquals("Old name / Staff / Docs", LibraryFolders.path(merged.folders, merged.entries.single { it.entryId == "leaf" }.folderId))
         assertEquals(5, merged.folders.size)
         assertTrue(empty in merged.folders)
         BookmarkCodec.validate(merged.library)
@@ -123,9 +158,9 @@ class ImportDestinationTest {
         val child = BookmarkFolder("child", "Child", parent.id)
         val first = BookmarkFolder("first", "First")
         val folders = listOf(child, first, parent)
-        val item = BookmarkItem(id = "same", title = "Site", url = "https://one.test/", folderId = child.id)
+        val item = BookmarkItem(id = "same", title = "Site", url = "https://one.test/")
         val zip = PreparedImport("zip", TransferFormat.BACKUP_ZIP,
-            ParsedImport(listOf(item), folders = folders), emptyMap())
+            ParsedImport(listOf(item), folders = folders, entries = listOf(FolderEntry("row", item.id, child.id, 0))), emptyMap())
         val local = LibrarySnapshot(folders = listOf(BookmarkFolder("local", "Existing")))
         val merged = zip.plan(local, ImportMode.MERGE, false, null).library
         assertEquals(local.folders + folders, merged.folders)
@@ -137,22 +172,23 @@ class ImportDestinationTest {
         val folders = List(LibraryFolders.MAX_FOLDERS + 1) { index ->
             BookmarkFolder("f$index", "Folder $index", if (index == 0) null else "f${index - 1}")
         }
-        val item = source.parsed.items.first().copy(folderId = folders.last().id)
-        val prepared = source.copy(parsed = ParsedImport(listOf(item), folders = folders))
+        val item = source.parsed.items.first()
+        val prepared = source.copy(parsed = ParsedImport(listOf(item), folders = folders,
+            entries = listOf(FolderEntry("row", item.id, folders.last().id, 0))))
         val grouped = prepared.plan(LibrarySnapshot(), ImportMode.MERGE, true, null)
         assertEquals(folders.size, grouped.folders.size)
         assertTrue(grouped.previewNames().isEmpty())
         assertThrows(IllegalArgumentException::class.java) { BookmarkCodec.validate(grouped.library) }
         val flat = prepared.plan(LibrarySnapshot(), ImportMode.MERGE, false, FolderDestination.New("Archive"))
         assertEquals("Archive", flat.folders.single().name)
-        assertEquals(flat.folders.single().id, flat.incoming.single().folderId)
+        assertEquals(flat.folders.single().id, flat.entries.single().folderId)
         BookmarkCodec.validate(flat.library)
     }
 
     @Test fun exactSizeCheckRejectsOversizedMetadataAndDoesNotCountExistingTagsTwice() {
         val groups = List(1000) { BookmarkTag(name = "Group $it") }
-        val item = source.parsed.items.first().copy(folderId = null, tagIds = groups.mapTo(mutableSetOf()) { it.id })
-        val local = LibrarySnapshot(List(65) { item.copy(id = "account-$it") }, groups)
+        val item = source.parsed.items.first().copy(tagIds = groups.mapTo(mutableSetOf()) { it.id })
+        val local = LibrarySnapshot(List(90) { item.copy(id = "account-$it") }, groups)
         val backup = PreparedImport("zip", TransferFormat.BACKUP_ZIP, ParsedImport(local.bookmarks, tags = groups), emptyMap())
         val plan = backup.plan(local, ImportMode.MERGE, false, null)
         assertFalse(plan.exceedsSizeLimit())

@@ -13,7 +13,8 @@ class LibraryFoldersTest {
     private val folders = listOf(docs, work, otherDocs, personal)
     private val tag = BookmarkTag("work", "Work")
     private val item = BookmarkItem(id = "one", title = "Site", url = "https://site.test/",
-        folderId = docs.id, tagIds = setOf(tag.id))
+        tagIds = setOf(tag.id))
+    private val entry = FolderEntry("entry", item.id, docs.id, 0)
 
     @Test fun legacyTagsAndBindingsNeverBecomeFolders() {
         for (version in 4..5) {
@@ -25,21 +26,62 @@ class LibraryFoldersTest {
             assertEquals(listOf(tag, BookmarkTag("docs", "Work / Docs"), BookmarkTag("empty", "Empty")), library.tags)
             assertEquals(setOf("work", "docs"), library.bookmarks.single().tagIds)
             assertTrue(library.folders.isEmpty())
-            assertNull(library.bookmarks.single().folderId)
+            assertEquals(library.bookmarks, library.unfiled())
             assertEquals(library, BookmarkCodec.decodeLibrary(BookmarkCodec.encode(library)))
         }
     }
 
     @Test fun roundTripSeparatesIdenticalFolderAndTagIdsAndPreservesOutOfOrderAndEmptyFolders() {
-        val unfiled = item.copy(id = "two", folderId = null)
+        val unfiled = item.copy(id = "two")
         val untagged = item.copy(id = "three", tagIds = emptySet())
-        val original = LibrarySnapshot(listOf(item, unfiled, untagged), listOf(tag), folders)
+        val original = LibrarySnapshot(listOf(item, unfiled, untagged), listOf(tag), folders,
+            listOf(entry, FolderEntry("entry2", untagged.id, docs.id, 1), entry.copy(entryId = "copy", position = 2)))
         val encoded = BookmarkCodec.encode(original)
-        assertEquals(6, JSONObject(encoded).getInt("schemaVersion"))
+        assertEquals(7, JSONObject(encoded).getInt("schemaVersion"))
+        assertFalse(JSONObject(encoded).getJSONArray("bookmarks").getJSONObject(0).has("folderId"))
+        assertEquals(listOf(unfiled), original.unfiled())
         assertEquals(original, BookmarkCodec.decodeLibrary(encoded))
         assertEquals(listOf(untagged), LibraryTags.filter(original.bookmarks, original.tags, "", TagFilter(untagged = true)))
-        assertEquals(mapOf(docs.id to 2), LibraryOrdering.folderCounts(original.bookmarks))
+        assertEquals(mapOf(docs.id to 3), LibraryOrdering.folderCounts(original.entries))
         assertEquals(mapOf(tag.id to 2), LibraryOrdering.tagCounts(original.bookmarks))
+    }
+
+    @Test fun schemaSixUpgradeIsDeterministicAndRetainsIndependentPerFolderOrder() {
+        val old = """{"schemaVersion":6,"tags":[{"id":"t","name":"Keep"}],
+            "folders":[{"id":"x","name":"Work"},{"id":"y","name":"Docs","parentId":"x"}],
+            "bookmarks":[
+            {"id":"b","url":"https://same.test/","tagIds":["t"],"folderId":"y","createdAt":34},
+            {"id":"a","url":"https://same.test/","tagIds":[],"folderId":"x"},
+            {"id":"d","url":"https://four.test/","tagIds":["t"],"folderId":null},
+            {"id":"c","url":"https://three.test/","tagIds":[],"folderId":"y"}]}"""
+        val library = BookmarkCodec.decodeLibrary(old)
+        assertEquals(library, BookmarkCodec.decodeLibrary(old))
+        assertEquals(library, BookmarkCodec.decodeLibrary(BookmarkCodec.encode(library)))
+        assertEquals(listOf("b", "a", "d", "c"), library.bookmarks.map { it.id })
+        assertEquals(listOf("b", "c"), library.entriesIn("y").map { it.bookmarkId })
+        assertEquals(listOf(0, 0, 1), library.entries.map { it.position })
+        assertEquals(34L, library.entries.first().createdAt)
+        assertEquals(3, library.entries.map { java.util.UUID.fromString(it.entryId) }.toSet().size)
+        assertEquals("d", library.unfiled().single().id)
+        assertEquals(setOf("t"), library.bookmarks.first().tagIds)
+        assertEquals(listOf("x", "y"), LibraryFolders.ancestors(library.folders, "y").map { it.id })
+    }
+
+    @Test fun invalidAndAmbiguousPlacementsFailClosed() {
+        val library = LibrarySnapshot(listOf(item), listOf(tag), folders, listOf(entry))
+        listOf(entry.copy(entryId = " "), entry.copy(position = -1), entry.copy(createdAt = -1L),
+            entry.copy(folderId = "gone"), entry.copy(bookmarkId = "gone")).forEach { broken ->
+            assertThrows(IllegalArgumentException::class.java) { BookmarkCodec.encode(library.copy(entries = listOf(broken))) }
+        }
+        listOf(entry.copy(position = 1), entry.copy(entryId = "copy")).forEach {
+            assertThrows(IllegalArgumentException::class.java) { BookmarkCodec.encode(library.copy(entries = listOf(entry, it))) }
+        }
+        listOf("position" to 1.5, "position" to 4294967296L, "position" to "1", "createdAt" to false,
+            "bookmarkId" to JSONObject.NULL, "entryId" to 56).forEach { (key, value) ->
+            val json = JSONObject(BookmarkCodec.encode(library))
+            json.getJSONArray("entries").getJSONObject(0).put(key, value)
+            assertThrows(IllegalArgumentException::class.java) { BookmarkCodec.decodeLibrary(json.toString()) }
+        }
     }
 
     @Test fun pathsAndMatchingUseTheFullHierarchyAndExcludeUnrelatedSiblings() {
@@ -72,11 +114,11 @@ class LibraryFoldersTest {
         invalid.forEach { folders ->
             assertThrows(IllegalArgumentException::class.java) { BookmarkCodec.encode(LibrarySnapshot(folders = folders)) }
         }
-        val library = LibrarySnapshot(listOf(item), listOf(tag), folders)
+        val library = LibrarySnapshot(listOf(item), listOf(tag), folders, listOf(entry))
         assertThrows(IllegalArgumentException::class.java) { BookmarkCodec.encode(library.copy(folders = listOf(work))) }
         listOf("missing", " ", 42, true).forEach { value ->
             val json = JSONObject(BookmarkCodec.encode(library))
-            json.getJSONArray("bookmarks").getJSONObject(0).put("folderId", value)
+            json.getJSONArray("entries").getJSONObject(0).put("folderId", value)
             assertThrows(IllegalArgumentException::class.java) { BookmarkCodec.decodeLibrary(json.toString()) }
         }
         val json = JSONObject(BookmarkCodec.encode(library))
@@ -105,7 +147,8 @@ class LibraryFoldersTest {
     }
 
     @Test fun folderOrderUsesDirectCountsAndNeverTagSorting() {
-        val library = LibrarySnapshot(listOf(item, item.copy(id = "two", folderId = personal.id)), listOf(tag), folders)
+        val library = LibrarySnapshot(listOf(item, item.copy(id = "two")), listOf(tag), folders,
+            listOf(entry, FolderEntry("second", "two", personal.id, 0)))
         val prefs = LibrarySortPreferences(tags = TagSortField.MANUAL, folders = FolderSortField.COUNT,
             folderDirection = SortDirection.DESCENDING)
         assertEquals(listOf(docs, personal, work, otherDocs), LibraryOrdering.folders(library, prefs))

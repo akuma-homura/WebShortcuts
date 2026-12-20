@@ -54,6 +54,7 @@ private fun quickTargets(folders: List<BookmarkFolder>, tags: List<BookmarkTag>)
 @Composable
 internal fun AppLibraryDropTargets(
     drag: BookmarkDragState,
+    canUnlink: Boolean,
     folders: List<BookmarkFolder>,
     tags: List<BookmarkTag>,
     selectedTags: Set<String>,
@@ -142,10 +143,10 @@ internal fun AppLibraryDropTargets(
                             QuickTarget.Unfiled -> ExpressiveFilterChip(
                                 selected = drag.hoveredKey == target.key,
                                 onClick = { onOpenFolder(FolderRoute()) },
-                                label = { Text(stringResource(R.string.folder_ungrouped)) },
+                                label = { Text(stringResource(if (dragging && canUnlink) R.string.unlink_entry else R.string.folder_ungrouped)) },
                                 leadingIcon = { Icon(AppSymbols.FolderOpen, null) },
-                                enabled = enabled || dragging,
-                                modifier = chip.libraryDropTarget(drag, target.key) { onMoveBookmark(it, null) }
+                                enabled = enabled || (dragging && canUnlink),
+                                modifier = chip.libraryDropTarget(drag.takeIf { canUnlink }, target.key) { onMoveBookmark(it, null) }
                                     .testTag("quick_drop_ungrouped"),
                             )
                         }

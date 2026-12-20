@@ -39,6 +39,7 @@ class FolderDragInteractionTest {
         BookmarkFolder("docs", "开发文档", "project"), BookmarkFolder("art", "设计参考", "project"),
     )
     private var draft by mutableStateOf<ReorderUiState?>(null)
+    private var selection by mutableStateOf(emptySet<SelectionKey>())
     private val moves = mutableListOf<Pair<String, String?>>()
     private val savedOrders = mutableListOf<List<String>>()
     private val opened = mutableListOf<FolderRoute>()
@@ -60,6 +61,37 @@ class FolderDragInteractionTest {
         },
         cancel = { draft = null },
     )
+
+    @Test fun releasingOnARootFolderSelectsInPlaceAndThenAllowsAnotherFolder() {
+        show()
+        hold("work")
+        finish()
+        assertEquals(setOf(SelectionKey.Folder("work")), selection)
+        compose.onNodeWithTag("batch_rename").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("folder_open_archive").performTouchInput { click() }
+        assertEquals(setOf(SelectionKey.Folder("work"), SelectionKey.Folder("archive")), selection)
+        compose.onNodeWithTag("batch_rename").assertDoesNotExist()
+        compose.onNodeWithTag("batch_move_folder").assertIsEnabled()
+        compose.onNodeWithTag("batch_delete_folders").assertIsEnabled()
+        compose.onNodeWithTag("nav_bookmarks").assertDoesNotExist()
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+        compose.onNodeWithTag("cancel_selection").performClick()
+        compose.onNodeWithTag("nav_bookmarks").assertIsEnabled()
+        assertTrue(moves.isEmpty() && savedOrders.isEmpty())
+    }
+
+    @Test fun releasingOnAChildSelectsItAndLocksTheAncestorTrail() {
+        show(FolderRoute("project"))
+        hold("docs")
+        finish()
+        assertEquals(setOf(SelectionKey.Folder("docs")), selection)
+        compose.onNodeWithTag("breadcrumb_folder_work").assertIsNotEnabled()
+        compose.onNodeWithTag("breadcrumb_folder_project").assertHasNoClickAction()
+        compose.onNodeWithTag("batch_rename").assertIsEnabled()
+        compose.onNodeWithTag("cancel_selection").performClick()
+        compose.onNodeWithTag("breadcrumb_folder_work").assertIsEnabled()
+        assertTrue(moves.isEmpty() && savedOrders.isEmpty())
+    }
 
     @Test fun centerPreviewsNestingAndMovesOnlyOnRelease() {
         show()
@@ -122,6 +154,7 @@ class FolderDragInteractionTest {
         compose.setContent {
             val home = HomeUiState(
                 loading = false, folders = folders, page = HomePage.FOLDERS, folder = folder, reorder = draft,
+                selectionMode = selection.isNotEmpty(), selection = selection,
                 sorting = LibrarySortPreferences(folders = FolderSortField.MANUAL),
             )
             WebShortcutsTheme(dynamicColor = false) {
@@ -131,6 +164,13 @@ class FolderDragInteractionTest {
                     onRefresh = {}, onRefreshAll = {}, onDelete = {}, onDismissEditor = {}, onTitleChange = {},
                     onUrlChange = {}, onUrlFocusLost = {}, onModeChange = {}, onPickImage = {}, onRefetchIcon = {},
                     onSave = {}, sortActions = actions, onOpenFolder = { opened += it },
+                    selectionActions = SelectionActions(
+                        toggle = { key ->
+                            assertNull(draft)
+                            selection = if (key in selection) selection - key else selection + key
+                        },
+                        cancel = { selection = emptySet() },
+                    ),
                     folderActions = FolderActions(moveFolder = { id, parent ->
                         assertNull("Nesting must discard the reorder draft", draft)
                         moves += id to parent

@@ -25,10 +25,12 @@ class FolderRepositoryTest {
     private val other = BookmarkFolder("other", "Other")
     private val tag = BookmarkTag(root.id, root.name)
     private val first = BookmarkItem(id = "one", title = "Site", url = "https://site.test/",
-        imageVersion = 8, updatedAt = 12, folderId = child.id, tagIds = setOf(tag.id))
-    private val second = first.copy(id = "two", folderId = root.id, tagIds = emptySet())
-    private val third = first.copy(id = "three", folderId = other.id)
-    private val original = LibrarySnapshot(listOf(first, second, third), listOf(tag), listOf(root, child, other))
+        imageVersion = 8, updatedAt = 12, tagIds = setOf(tag.id))
+    private val second = first.copy(id = "two", tagIds = emptySet())
+    private val third = first.copy(id = "three")
+    private val original = LibrarySnapshot(listOf(first, second, third), listOf(tag), listOf(root, child, other),
+        listOf(FolderEntry("e1", first.id, child.id, 0), FolderEntry("e2", second.id, root.id, 0),
+            FolderEntry("e3", third.id, other.id, 0)))
 
     @Before fun setup() {
         context = ApplicationProvider.getApplicationContext()
@@ -50,7 +52,7 @@ class FolderRepositoryTest {
         assertEquals(listOf(tag), reloaded.tags)
         assertEquals(listOf(folder), reloaded.folders)
         assertEquals(setOf(tag.id), reloaded.bookmarks.single().tagIds)
-        assertNull(reloaded.bookmarks.single().folderId)
+        assertTrue(reloaded.entries.isEmpty())
     }
 
     @Test fun savingMovingAndTaggingDoNotOverwriteTheOtherCatalogOrUnrelatedFields() = runBlocking {
@@ -59,116 +61,155 @@ class FolderRepositoryTest {
         repo.save(first.copy(title = "Edited"))
         repo.applyTags(setOf(first.id), TagChanges(newNames = listOf("Two")))
         val before = repo.find(first.id)!!
-        assertEquals(child.id, before.folderId)
+        assertEquals(child.id, repo.library.value.entries.first().folderId)
         assertEquals(2, before.tagIds.size)
-        assertEquals(2, repo.moveBookmarks(setOf(first.id, second.id), folder.id))
-        val moved = repo.find(first.id)!!
-        assertEquals(before.copy(folderId = folder.id, updatedAt = moved.updatedAt), moved)
-        assertEquals(folder.id, repo.find(second.id)!!.folderId)
+        val destination = FolderDestination.Existing(folder.id)
+        assertEquals(2, repo.move(emptySet(), setOf("e1", "e2"), destination)!!.count)
+        assertEquals(before, repo.find(first.id))
+        assertEquals(listOf("e1", "e2"), repo.library.value.entriesIn(folder.id).map { it.entryId })
         val bytes = metadata.readBytes()
-        assertEquals(0, repo.moveBookmarks(setOf(first.id, second.id), folder.id))
+        assertNull(repo.move(emptySet(), setOf("e1", "e2"), destination))
         assertArrayEquals(bytes, metadata.readBytes())
-        assertEquals(1, repo.moveBookmarks(setOf(second.id), null))
+        assertEquals(1, repo.remove(emptySet(), setOf("e2")).count)
         repo.deleteTag(tag.id)
-        assertEquals(folder.id, repo.find(first.id)!!.folderId)
-        assertNull(repo.find(second.id)!!.folderId)
+        assertEquals(folder.id, repo.library.value.entries.first().folderId)
+        assertEquals(listOf(second), repo.library.value.unfiled())
         assertEquals(original.folders + folder, repo.library.value.folders)
         assertEquals(repo.library.value, BookmarkRepository(context).librarySnapshot())
     }
 
-    @Test fun deleteTreeUnfilesOnlyItsContentsAndPreservesAllTagsAndOrder() = runBlocking {
+    @Test fun deleteTreeUnfilesOnlyItsExclusiveContentsAndRestoresTheWholeBatch() = runBlocking {
         repo.replaceAll(original)
         repo.renameFolder(root.id, " Renamed ")
         assertEquals("Renamed / Docs", LibraryFolders.path(repo.library.value.folders, child.id))
-        assertEquals(original.bookmarks, repo.library.value.bookmarks)
-        repo.deleteFolder(root.id)
+        repo.addToFolder(listOf(first.id, first.id), FolderDestination.Existing(other.id))
+        val before = repo.library.value
+        val undo = repo.remove(setOf(root.id), setOf("e3"))
         val reloaded = BookmarkRepository(context).librarySnapshot()
         assertEquals(listOf(other), reloaded.folders)
         assertEquals(original.tags, reloaded.tags)
-        assertEquals(listOf(first.copy(folderId = null, updatedAt = reloaded.bookmarks[0].updatedAt),
-            second.copy(folderId = null, updatedAt = reloaded.bookmarks[1].updatedAt), third), reloaded.bookmarks)
+        assertEquals(original.bookmarks, reloaded.bookmarks)
+        assertEquals(listOf(first.id, first.id), reloaded.entriesIn(other.id).map { it.bookmarkId })
+        assertEquals(listOf(second, third), reloaded.unfiled())
+        assertTrue(repo.undo(undo))
+        assertEquals(before, BookmarkRepository(context).librarySnapshot())
+        assertFalse(repo.undo(undo))
     }
 
     @Test fun concurrentTagAndLocationChangesReadTheLatestCommittedRecord() = runBlocking {
         repo.replaceAll(original)
-        val ids = setOf(first.id)
         coroutineScope {
-            launch { repo.moveBookmarks(ids, other.id) }
-            launch { repo.applyTags(ids, TagChanges(newNames = listOf(other.name))) }
+            launch { repo.move(emptySet(), setOf("e1"), FolderDestination.Existing(other.id)) }
+            launch { repo.applyTags(setOf(first.id), TagChanges(newNames = listOf(other.name))) }
         }
         val reloaded = BookmarkRepository(context).librarySnapshot()
-        val updated = reloaded.bookmarks.first()
-        assertEquals(other.id, updated.folderId)
-        assertEquals(setOf(tag.id, reloaded.tags.single { it.name == other.name }.id), updated.tagIds)
+        assertEquals(other.id, reloaded.entries.first().folderId)
+        assertEquals(setOf(tag.id, reloaded.tags.single { it.name == other.name }.id), reloaded.bookmarks.first().tagIds)
         assertEquals(original.folders, reloaded.folders)
     }
 
     @Test fun staleTargetsDuplicateSiblingsAndFailedWritesCannotLeavePartialState() = runBlocking {
         repo.replaceAll(original)
         val bytes = metadata.readBytes()
+        val target = FolderDestination.Existing(other.id)
         assertTrue(runCatching { repo.createFolder("work") }.isFailure)
         assertTrue(runCatching { repo.createFolder(" docs ", root.id) }.isFailure)
         assertTrue(runCatching { repo.createFolder("Docs", "missing") }.isFailure)
         assertTrue(runCatching { repo.renameFolder(other.id, "Work") }.isFailure)
-        assertTrue(runCatching { repo.save(first.copy(folderId = "missing")) }.isFailure)
-        assertTrue(runCatching { repo.moveBookmarks(setOf(first.id), "missing") }.isFailure)
+        assertTrue(runCatching { repo.save(first, destination = FolderDestination.Existing("missing")) }.isFailure)
+        assertTrue(runCatching { repo.save(first, destination = target, replaceEntryId = "e2") }.isFailure)
+        assertTrue(runCatching { repo.move(setOf(child.id), setOf("e1", "missing"), target) }.isFailure)
+        assertTrue(runCatching { repo.remove(setOf("missing"), setOf("e1")) }.isFailure)
         val stale = setOf(first.id, "missing")
-        assertTrue(runCatching { repo.moveBookmarks(stale, null) }.isFailure)
         assertTrue(runCatching { repo.applyTags(stale, TagChanges(newNames = listOf("New"))) }.isFailure)
         assertTrue(runCatching { repo.addTagWithUndo(first.id, "missing") }.isFailure)
-        assertTrue(runCatching { repo.createFolderAndMoveBookmarks("New", null, stale) }.isFailure)
-        assertTrue(runCatching { repo.createFolderAndMoveBookmarks("docs", root.id, setOf(first.id)) }.isFailure)
+        assertTrue(runCatching { repo.addToFolder(stale.toList(), FolderDestination.New("New")) }.isFailure)
+        assertTrue(runCatching { repo.addToFolder(listOf(first.id), FolderDestination.New("docs", root.id)) }.isFailure)
         val blocker = File(metadata.path + ".new").apply { mkdirs() }
         try {
-            assertTrue(runCatching { repo.moveBookmarks(setOf(first.id), null) }.isFailure)
-            assertTrue(runCatching { repo.deleteFolder(root.id) }.isFailure)
-            assertTrue(runCatching { repo.createFolderAndMoveBookmarks("New", null, setOf(first.id)) }.isFailure)
+            assertTrue(runCatching { repo.move(setOf(child.id), setOf("e2"), target) }.isFailure)
+            assertTrue(runCatching { repo.remove(setOf(root.id), setOf("e3")) }.isFailure)
+            assertTrue(runCatching { repo.addToFolder(listOf(first.id), FolderDestination.New("New")) }.isFailure)
         } finally { blocker.deleteRecursively() }
         assertEquals(original, repo.library.value)
         assertArrayEquals(bytes, metadata.readBytes())
     }
 
-    @Test fun batchDropUndoRestoresDistinctLocationsWithoutOverwritingNewEditsOrMovingUnchangedItems() = runBlocking {
-        repo.replaceAll(original.copy(bookmarks = listOf(first, second.copy(folderId = null), third)))
-        val ids = setOf(first.id, second.id, third.id)
-        val change = checkNotNull(repo.moveBookmarksWithUndo(ids, other.id))
-        assertEquals(2, change.count)
-        assertNull(repo.moveBookmarksWithUndo(ids, other.id))
-        val edited = repo.find(first.id)!!.copy(title = "Edited", imageVersion = 9, tagIds = emptySet(), updatedAt = 99)
+    @Test fun conflictingMixedMovesRejectEverySelectedEntryAndAllDescendants() = runBlocking {
+        val sibling = BookmarkFolder("sibling", "DOCS", other.id)
+        val descendant = BookmarkFolder("below", "Deeper", sibling.id)
+        val snapshot = original.copy(folders = original.folders + listOf(sibling, descendant))
+        repo.replaceAll(snapshot)
+        val bytes = metadata.readBytes()
+        val forbidden = LibraryFolders.subtreeIds(snapshot.folders, setOf(root.id, sibling.id))
+        assertEquals(setOf(root.id, child.id, sibling.id, descendant.id), forbidden)
+        for (id in forbidden) {
+            assertTrue(runCatching {
+                repo.move(setOf(root.id, sibling.id), setOf("e3"), FolderDestination.Existing(id))
+            }.isFailure)
+        }
+        assertTrue(runCatching { repo.move(setOf(child.id), setOf("e2"), FolderDestination.Existing(other.id)) }.isFailure)
+        assertTrue(runCatching { repo.move(setOf(child.id, sibling.id), setOf("e2"), FolderDestination.New("X")) }.isFailure)
+        assertEquals(snapshot, repo.library.value)
+        assertArrayEquals(bytes, metadata.readBytes())
+    }
+
+    @Test fun mixedDropUndoRestoresOnlyAffectedLocationsAndPreservesNewEdits() = runBlocking {
+        repo.replaceAll(original)
+        val undo = repo.move(setOf(child.id), setOf("e2"), FolderDestination.Existing(other.id))!!
+        assertEquals(2, undo.count)
+        assertEquals(other.id, repo.library.value.folders[1].parentId)
+        assertEquals(listOf("e3", "e2"), repo.library.value.entriesIn(other.id).map { it.entryId })
+        val edited = second.copy(title = "Edited", imageVersion = 9, updatedAt = 99)
         repo.save(edited)
-        repo.moveBookmarks(setOf(third.id), root.id)
-        assertTrue(repo.undo(change))
-        val items = BookmarkRepository(context).snapshot()
-        assertEquals(listOf(first.id, second.id, third.id), items.map { it.id })
-        assertEquals(edited.copy(folderId = child.id), items.first())
-        assertEquals(second.copy(folderId = null), items[1])
-        assertEquals(root.id, items.last().folderId)
-        assertFalse(repo.undo(change))
+        repo.move(emptySet(), setOf("e3"), FolderDestination.Existing(child.id))
+        assertTrue(repo.undo(undo))
+        val reloaded = BookmarkRepository(context).librarySnapshot()
+        assertEquals(listOf(first, edited, third), reloaded.bookmarks)
+        assertEquals(original.folders, reloaded.folders)
+        assertEquals(listOf(child.id, root.id, child.id), reloaded.entries.map { it.folderId })
+        assertFalse(repo.undo(undo))
     }
 
     @Test fun newFolderDropAndUndoProtectContentsAddedLater() = runBlocking {
         repo.replaceAll(original)
-        val ids = setOf(first.id, second.id)
-        val change = repo.createFolderAndMoveBookmarks("  New  ", other.id, ids)
+        val target = FolderDestination.New("  New  ", other.id)
+        val change = repo.move(emptySet(), setOf("e1", "e2"), target)!!
         val created = BookmarkRepository(context).librarySnapshot().folders.last()
         assertEquals("New", created.name)
         assertEquals(other.id, created.parentId)
-        assertEquals(listOf(created.id, created.id, other.id), repo.snapshot().map { it.folderId })
+        assertEquals(listOf(created.id, created.id, other.id), repo.library.value.entries.map { it.folderId })
         assertTrue(repo.undo(change))
         assertEquals(original, BookmarkRepository(context).librarySnapshot())
 
-        val next = repo.createFolderAndMoveBookmarks("New", other.id, ids)
-        val target = repo.library.value.folders.last()
-        repo.moveBookmarks(setOf(third.id), target.id)
+        val next = repo.addToFolder(listOf(first.id, second.id), target)
+        val destination = repo.library.value.folders.last()
+        repo.addToFolder(listOf(third.id), FolderDestination.Existing(destination.id))
         assertTrue(repo.undo(next))
-        assertEquals(target.id, repo.find(third.id)!!.folderId)
-        assertTrue(target in repo.library.value.folders)
+        assertEquals(third.id, repo.library.value.entriesIn(destination.id).single().bookmarkId)
+        assertTrue(destination in repo.library.value.folders)
+    }
+
+    @Test fun undoOfMixedMoveDropsOnlyTheDestinationCreatedByThatMove() = runBlocking {
+        repo.replaceAll(original)
+        val target = FolderDestination.New("Archive")
+        val change = repo.move(setOf(child.id), setOf("e2"), target)!!
+        assertTrue(repo.undo(change))
+        assertEquals(original, BookmarkRepository(context).librarySnapshot())
+
+        val next = repo.move(setOf(child.id), setOf("e2"), target)!!
+        val destination = repo.library.value.folders.last()
+        repo.createFolder("Added later", destination.id)
+        val added = repo.library.value.folders.last()
+        assertTrue(repo.undo(next))
+        assertEquals(original.copy(folders = original.folders + destination + added),
+            BookmarkRepository(context).librarySnapshot())
     }
 
     @Test fun staleBatchUndoNeverRestoresOnlyPartOfASelection() = runBlocking {
         repo.replaceAll(original)
-        val change = checkNotNull(repo.moveBookmarksWithUndo(setOf(first.id, second.id), other.id))
-        repo.moveBookmarks(setOf(second.id), null)
+        val change = repo.move(emptySet(), setOf("e1", "e2"), FolderDestination.Existing(other.id))!!
+        repo.remove(emptySet(), setOf("e2"))
         val latest = repo.library.value
         val bytes = metadata.readBytes()
         assertFalse(repo.undo(change))
@@ -176,14 +217,36 @@ class FolderRepositoryTest {
         assertArrayEquals(bytes, metadata.readBytes())
     }
 
+    @Test fun sameSiteOccurrencesReorderIndependentlyAndPermanentDeleteCascades() = runBlocking {
+        repo.replaceAll(original)
+        val target = FolderDestination.Existing(other.id)
+        repo.addToFolder(listOf(first.id, second.id, first.id), target)
+        val before = repo.library.value
+        val ids = before.entriesIn(other.id).map { it.entryId }
+        assertEquals(4, ids.toSet().size)
+        repo.reorderEntries(other.id, ids, listOf(ids.last(), ids[1]))
+        val after = BookmarkRepository(context).librarySnapshot()
+        assertEquals(listOf(ids[0], ids[3], ids[2], ids[1]), after.entriesIn(other.id).map { it.entryId })
+        assertEquals(before.entriesIn(child.id), after.entriesIn(child.id))
+        assertEquals(before.bookmarks, after.bookmarks)
+        assertTrue(runCatching { repo.reorderEntries(other.id, ids, ids) }.exceptionOrNull() is OrderConflictException)
+        val unlink = repo.remove(emptySet(), setOf(ids[1]))
+        assertEquals(2, repo.library.value.entries.count { it.bookmarkId == first.id })
+        assertEquals(listOf(first, second), repo.deleteBookmarks(setOf(first.id, second.id)))
+        assertEquals(listOf(third), repo.snapshot())
+        assertEquals(listOf(original.entries.last()), repo.library.value.entries)
+        assertFalse(repo.undo(unlink))
+    }
+
     @Test fun undoTagDropKeepsNewLocationAndRejectsLaterTagChanges() = runBlocking {
         repo.replaceAll(original)
         val change = checkNotNull(repo.addTagWithUndo(second.id, tag.id))
         assertNull(repo.addTagWithUndo(second.id, tag.id))
-        repo.moveBookmarks(setOf(second.id), other.id)
+        repo.move(emptySet(), setOf("e2"), FolderDestination.Existing(other.id))
         assertTrue(repo.undo(change))
         val restored = repo.find(second.id)!!
-        assertEquals(second.copy(folderId = other.id, updatedAt = restored.updatedAt), restored)
+        assertEquals(second, restored)
+        assertEquals(other.id, repo.library.value.entries[1].folderId)
         val next = checkNotNull(repo.addTagWithUndo(second.id, tag.id))
         repo.applyTags(setOf(second.id), TagChanges(newNames = listOf("Extra")))
         assertFalse(repo.undo(next))

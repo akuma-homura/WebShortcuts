@@ -3,6 +3,7 @@ package io.github.homura251.webshortcuts.transfer
 import io.github.homura251.webshortcuts.data.BookmarkCodec
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.LibrarySnapshot
 import io.github.homura251.webshortcuts.data.BookmarkTag
@@ -40,8 +41,9 @@ internal object BackupArchive {
 
     fun write(file: File, items: List<BookmarkItem>, appearance: AppearancePreferences, assets: Map<String, File>,
               appVersion: String, missingImages: Int, tags: List<BookmarkTag> = emptyList(),
-              folders: List<BookmarkFolder> = emptyList(), checkpoint: () -> Unit = {}) {
-        val records = BookmarkCodec.encode(LibrarySnapshot(items, tags, folders)).toByteArray(Charsets.UTF_8)
+              folders: List<BookmarkFolder> = emptyList(), entries: List<FolderEntry> = emptyList(),
+              checkpoint: () -> Unit = {}) {
+        val records = BookmarkCodec.encode(LibrarySnapshot(items, tags, folders, entries)).toByteArray(Charsets.UTF_8)
         require(records.size <= BookmarkCodec.MAX_JSON_BYTES)
         require(references(items) == assets.keys) { "备份图像或本地网页引用不完整" }
         val manifest = JSONObject().put("format", "WebShortcutsBackup").put("formatVersion", 2)
@@ -118,7 +120,7 @@ internal object BackupArchive {
         val missing = manifest.optInt("missingImages", 0).coerceIn(0, 6000)
         if (missing > 0) warnings += "备份导出时有 $missing 份图像不可读取，相关收藏使用可用图片或字母回退"
         return ParsedImport(items, appearance, exportedAt = manifest.optLong("exportedAt").takeIf { it > 0 }, warnings = warnings,
-            tags = library.tags, folders = library.folders) to assets
+            tags = library.tags, folders = library.folders, entries = library.entries) to assets
     }
 
     private fun validateRawRecords(json: String) {

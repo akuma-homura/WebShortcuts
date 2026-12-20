@@ -4,29 +4,70 @@ package io.github.homura251.webshortcuts.data
 sealed class LibraryUndo(val count: Int) {
     internal abstract fun restore(current: LibrarySnapshot): LibrarySnapshot?
 
-    internal class PreviousLocation(val folderId: String?, val updatedAt: Long)
+    /** Deltas never restore old bookmark metadata, tags, browser choices or files. */
+    internal class Organization(before: LibrarySnapshot, after: LibrarySnapshot, count: Int) : LibraryUndo(count) {
+        private val folders = Delta(before.folders, after.folders, BookmarkFolder::id)
+        private val entries = Delta(before.entries, after.entries, FolderEntry::entryId)
 
-    internal class MoveBookmarks(
-        private val previous: Map<String, PreviousLocation>,
-        private val destination: String?,
-        private val created: BookmarkFolder?,
-        private val movedAt: Long,
-    ) : LibraryUndo(previous.size) {
         override fun restore(current: LibrarySnapshot): LibrarySnapshot? {
-            var restored = 0
-            val items = current.bookmarks.map { item ->
-                val original = previous[item.id] ?: return@map item
-                if (item.folderId != destination) return null
-                restored++
-                // Restore the sort position unless a later edit supplied a different timestamp.
-                item.copy(folderId = original.folderId,
-                    updatedAt = if (item.updatedAt == movedAt) original.updatedAt else item.updatedAt)
+            val restored = entries.restore(current.entries) ?: return null
+            val catalog = folders.restore(current.folders, keepAdded = { folder ->
+                // A new destination can acquire contents or be renamed before Undo is pressed.
+                restored.any { it.folderId == folder.id } ||
+                    current.folders.any { it.parentId == folder.id && !folders.wasChanged(it.id) }
+            }, revert = { old, expected, latest ->
+                // Moving a folder only owns its parent. Preserve a subsequent rename.
+                if (latest.parentId == expected.parentId) latest.copy(parentId = old.parentId) else null
+            }) ?: return null
+            return current.copy(folders = catalog, entries = restored)
+        }
+    }
+
+    /** Preserve list slots on undo of a subtree deletion. A stale batch fails as a whole. */
+    private class Delta<T : Any>(before: List<T>, after: List<T>, private val id: (T) -> String) {
+        private val previous: Map<String, T>
+        private val expected: Map<String, T>
+        private val deleted: List<IndexedValue<T>>
+
+        init {
+            val old = before.associateBy(id)
+            val next = after.associateBy(id)
+            previous = old.filter { (key, value) -> key in next && next[key] != value }
+            expected = next.filter { (key, value) -> old[key] != value }
+            deleted = before.withIndex().filter { id(it.value) !in next }
+        }
+
+        fun wasChanged(key: String): Boolean = key in previous
+
+        fun restore(
+            current: List<T>,
+            keepAdded: ((T) -> Boolean)? = null,
+            revert: (T, T, T) -> T? = { old, target, latest -> old.takeIf { target == latest } },
+        ): List<T>? {
+            val keys = current.mapTo(hashSetOf(), id)
+            if (!keys.containsAll(expected.keys) || deleted.any { id(it.value) in keys }) return null
+            val result = mutableListOf<T>()
+            current.forEach { item ->
+                val key = id(item)
+                val target = expected[key]
+                val old = previous[key]
+                when {
+                    target == null -> result += item
+                    old != null -> result += revert(old, target, item) ?: return null
+                    keepAdded != null -> if (item != target || keepAdded(item)) result += item
+                    target != item -> return null
+                }
             }
-            if (restored != count) return null
-            // Remove a freshly created directory only if nobody has edited it or added contents.
-            val folders = if (created != null && items.none { it.folderId == created.id } &&
-                current.folders.none { it.parentId == created.id }) current.folders - created else current.folders
-            return current.copy(bookmarks = items, folders = folders)
+            if (deleted.isEmpty()) return result
+            // Reinsert deleted slots in one pass, including a whole subtree with many placements.
+            return buildList(result.size + deleted.size) {
+                var index = 0
+                deleted.forEach { (slot, value) ->
+                    while (index < result.size && size < slot) add(result[index++])
+                    add(value)
+                }
+                while (index < result.size) add(result[index++])
+            }
         }
     }
 
@@ -45,20 +86,6 @@ sealed class LibraryUndo(val count: Int) {
             val restored = item.copy(tagIds = item.tagIds - tagId,
                 updatedAt = if (item.updatedAt == taggedAt) previousTime else item.updatedAt)
             return current.copy(bookmarks = current.bookmarks.map { if (it.id == bookmarkId) restored else it })
-        }
-    }
-
-    internal class MoveFolder(
-        private val id: String,
-        private val previousParent: String?,
-        private val destination: String?,
-    ) : LibraryUndo(1) {
-        override fun restore(current: LibrarySnapshot): LibrarySnapshot? {
-            val folder = current.folders.firstOrNull { it.id == id } ?: return null
-            if (folder.parentId != destination) return null
-            return current.copy(folders = current.folders.map {
-                if (it.id == id) it.copy(parentId = previousParent) else it
-            })
         }
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.BookmarkSortField
 import io.github.homura251.webshortcuts.data.BookmarkTag
@@ -59,7 +60,8 @@ class HomeDragSortInteractionTest {
         moveTo(target)
         release()
         val saved = fixture.home.bookmarks.single()
-        assertEquals("folder-1", saved.folderId)
+        assertEquals("folder-1", fixture.home.entries.single().folderId)
+        assertEquals(saved.id, fixture.home.entries.single().bookmarkId)
         assertEquals(emptySet<String>(), saved.tagIds)
         assertEquals(0, fixture.commits)
         assertNull(fixture.home.reorder)
@@ -72,7 +74,7 @@ class HomeDragSortInteractionTest {
         moveTo(target)
         release()
         val saved = fixture.home.bookmarks.single()
-        assertNull(saved.folderId)
+        assertTrue(fixture.home.entries.isEmpty())
         assertEquals(setOf("tag-1"), saved.tagIds)
         assertEquals(0, fixture.commits)
         assertNull(fixture.home.reorder)
@@ -148,9 +150,9 @@ class HomeDragSortInteractionTest {
         assertEquals(listOf("site-0", "site-1", "site-2"), fixture.ids)
         assertEquals(BookmarkSortField.CREATED_AT, fixture.home.sorting.bookmarks)
         assertEquals(listOf("site-2"), fixture.selections)
-        assertEquals(setOf("site-2"), fixture.home.selectedIds)
+        assertEquals(setOf(SelectionKey.Bookmark("site-2")), fixture.home.selection)
         compose.onNodeWithTag("selection_bar").assertIsDisplayed()
-        listOf("batch_move_folder", "batch_add_tags", "batch_remove_tags").forEach { tag ->
+        listOf("batch_add_folder", "batch_add_tags", "batch_remove_tags").forEach { tag ->
             compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
                 .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         }
@@ -212,17 +214,16 @@ class HomeDragSortInteractionTest {
                         onDismissEditor = {}, onTitleChange = {}, onUrlChange = {}, onUrlFocusLost = {},
                         onModeChange = {}, onPickImage = {}, onRefetchIcon = {}, onSave = {},
                         appearance = AppearancePreferences(layoutMode = layout), sortActions = fixture.actions,
-                        tagActions = TagActions(select = { item ->
+                        selectionActions = SelectionActions(toggle = { key ->
                             assertNull("End the hold before selecting", fixture.home.reorder)
-                            fixture.selections += item.id
+                            fixture.selections += (key as SelectionKey.Bookmark).bookmarkId
                             fixture.home = fixture.home.copy(
-                                selectionMode = true, selectedIds = fixture.home.selectedIds + item.id,
+                                selectionMode = true, selection = fixture.home.selection + key,
                             )
                         }),
                         onMoveBookmarkToFolder = { id, folderId ->
-                            fixture.home = fixture.home.copy(bookmarks = fixture.home.bookmarks.map {
-                                if (it.id == id) it.copy(folderId = folderId) else it
-                            })
+                            fixture.home = fixture.home.copy(entries = fixture.home.entries +
+                                FolderEntry("row", id, requireNotNull(folderId), 0))
                         },
                         onAddTagToBookmark = { id, tagId ->
                             fixture.home = fixture.home.copy(bookmarks = fixture.home.bookmarks.map {

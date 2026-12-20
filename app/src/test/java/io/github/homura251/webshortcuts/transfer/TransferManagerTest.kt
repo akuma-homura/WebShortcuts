@@ -119,7 +119,7 @@ class TransferManagerTest {
         }
     }
 
-    @Test fun htmlMergeSkipsExactNormalizedUrlsWithoutTouchingExistingIcons() = runBlocking {
+    @Test fun htmlMergeReusesExactNormalizedUrlsWithoutTouchingExistingIcons() = runBlocking {
         val original = seed()
         val html = html("<DT><A HREF='https://EXAMPLE.com:443/'>Other title</A>" +
             "<DT><H3>Folder</H3><DL><DT><A HREF='https://example.com/path'>新页面</A></DL>" +
@@ -130,13 +130,17 @@ class TransferManagerTest {
         assertEquals(1, preview.duplicateCount)
         assertEquals(1, preview.skippedCount)
         assertEquals(0, preview.tagUpdatedCount)
-        assertEquals(1, preview.newFolderCount)
+        assertEquals(2, preview.newFolderCount)
+        assertEquals(2, preview.newEntryCount)
         manager.commitImport(token, ImportMode.MERGE, false) {}
         val retained = container.repository.find(original.id)!!
         assertEquals(original, retained)
         val added = container.repository.snapshot().first()
         assertTrue(container.repository.library.value.tags.isEmpty())
-        assertEquals("Folder", container.repository.library.value.folders.single { it.id == added.folderId }.name)
+        val library = container.repository.library.value
+        val row = library.entries.single { it.bookmarkId == added.id }
+        assertEquals("Folder", library.folders.single { it.id == row.folderId }.name)
+        assertEquals(1, library.entries.count { it.bookmarkId == original.id })
         assertEquals("新页面", added.title)
         assertEquals(IconSourceMode.AUTO, added.selectedIconSource)
         assertNull(added.lastFetchedAt)

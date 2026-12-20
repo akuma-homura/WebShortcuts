@@ -37,15 +37,31 @@ data class BookmarkItem(
     val browserPackage: String? = null,
     val localFileName: String? = null,
     val localDisplayName: String? = null,
-    /** A bookmark has one location, independent of its zero or more tags. Null means unfiled. */
-    val folderId: String? = null,
 ) {
     val isLocal: Boolean get() = sourceType != BookmarkSourceType.WEB
 }
+
+/** One occurrence in a real folder. Only the canonical bookmark owns assets and metadata. */
+data class FolderEntry(
+    val entryId: String = UUID.randomUUID().toString(),
+    val bookmarkId: String,
+    val folderId: String,
+    val position: Int,
+    val createdAt: Long = System.currentTimeMillis(),
+)
 
 /** Both catalogs and all associations form one persisted, observable transaction. */
 data class LibrarySnapshot(
     val bookmarks: List<BookmarkItem> = emptyList(),
     val tags: List<BookmarkTag> = emptyList(),
     val folders: List<BookmarkFolder> = emptyList(),
-)
+    val entries: List<FolderEntry> = emptyList(),
+) {
+    fun unfiled(): List<BookmarkItem> {
+        val filed = entries.mapTo(hashSetOf()) { it.bookmarkId }
+        return bookmarks.filterNot { it.id in filed }
+    }
+
+    fun entriesIn(folderId: String): List<FolderEntry> =
+        entries.filter { it.folderId == folderId }.sortedBy { it.position }
+}

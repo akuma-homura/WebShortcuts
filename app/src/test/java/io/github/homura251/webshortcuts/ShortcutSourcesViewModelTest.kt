@@ -1,5 +1,6 @@
 package io.github.homura251.webshortcuts
 
+import android.content.pm.ShortcutManager
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,7 +9,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import io.github.homura251.webshortcuts.data.BookmarkItem
 import io.github.homura251.webshortcuts.data.BookmarkSourceType
+import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.IconSourceMode
+import io.github.homura251.webshortcuts.data.LibrarySnapshot
+import io.github.homura251.webshortcuts.ui.FolderRoute
+import io.github.homura251.webshortcuts.ui.SelectionKey
 import io.github.homura251.webshortcuts.ui.SourceFilter
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +33,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowShortcutManager
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -133,9 +142,9 @@ class ShortcutSourcesViewModelTest {
         application.container.repository.save(web)
         val vm = viewModel()
         vm.setSourceFilter(SourceFilter.LOCAL)
-        vm.select(local)
+        vm.select(SelectionKey.Bookmark(local.id))
         vm.selectAll()
-        assertEquals(setOf(local.id), vm.state.value.selectedIds)
+        assertEquals(setOf(SelectionKey.Bookmark(local.id)), vm.state.value.selection)
         vm.cancelSelection()
         vm.delete(local)
         withTimeout(5000) { vm.state.first { state -> state.bookmarks.none { it.id == local.id } } }
@@ -144,6 +153,44 @@ class ShortcutSourcesViewModelTest {
         try { assertNull(application.container.localPageStore.resolve(fileName)) }
         finally { application.container.mutationMutex.unlock() }
         assertNotNull(application.container.repository.find(web.id))
+    }
+
+    @Test fun unlinkKeepsOfflineBytesTagsAndPinUntilConfirmedPermanentDeletion() = runBlocking {
+        val container = application.container
+        val repo = container.repository
+        val data = "<html><body>Offline</body></html>".toByteArray()
+        val file = container.localPageStore.restoreBytes("offline.html", data)
+        val item = BookmarkItem(title = "Offline", url = "", selectedIconSource = IconSourceMode.GENERATED,
+            sourceType = BookmarkSourceType.HTML, localFileName = file, localDisplayName = "offline.html", tagIds = setOf("a"))
+        repo.replaceAll(LibrarySnapshot(listOf(item), listOf(BookmarkTag("a", "Favorite"))))
+        val folder = repo.createFolder("Keep")
+        repo.addToFolder(listOf(item.id, item.id), FolderDestination.Existing(folder.id))
+        val manager = application.getSystemService(ShortcutManager::class.java)
+        Shadows.shadowOf(manager).setIsRequestPinShortcutSupported(true)
+        assertTrue(container.shortcutPublisher.pin(item))
+        val pin = manager.pinnedShortcuts.single().id
+        fun disabled() = ReflectionHelpers.getStaticField<Map<String, android.content.pm.ShortcutInfo>>(
+            ShadowShortcutManager::class.java, "disabledPinnedShortcuts").containsKey(pin)
+        val vm = viewModel()
+        vm.openFolder(FolderRoute(folder.id))
+        vm.beginSelection()
+        vm.selectAll()
+        assertEquals(2, vm.state.value.selection.size)
+        vm.removeSelection()
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode && it.entries.isEmpty() } }
+        assertEquals(listOf(item), repo.library.value.unfiled())
+        assertArrayEquals(data, container.localPageStore.resolve(file)!!.readBytes())
+        assertFalse(disabled())
+        val message = withTimeout(5000) { vm.organizationMessages.first() }
+        vm.undoOrganization(message.token)
+        withTimeout(5000) { vm.state.first { !it.folderSaving && it.entries.size == 2 } }
+        vm.select(SelectionKey.Entry(repo.library.value.entries.first().entryId))
+        vm.deleteSelectionPermanently()
+        withTimeout(5000) { vm.state.first { !it.folderSaving && !it.selectionMode } }
+        assertNull(repo.find(item.id))
+        assertTrue(repo.library.value.entries.isEmpty())
+        assertNull(container.localPageStore.resolve(file))
+        assertTrue(disabled())
     }
 
     private suspend fun viewModel(handle: SavedStateHandle = SavedStateHandle()): MainViewModel {

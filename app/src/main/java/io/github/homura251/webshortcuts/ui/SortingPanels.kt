@@ -124,13 +124,7 @@ internal fun SortingSheet(home: HomeUiState, target: OrderTarget, query: String,
     }), onDismiss) {
         val available = !home.loading && home.error == null && !home.transferBusy && !home.selectionMode && !home.tagSaving && !home.folderSaving
         val count = if (target == OrderTarget.BOOKMARKS) {
-            LibraryTags.filter(home.bookmarks, home.tags, home.query, home.tagFilter).count {
-                (home.activeFolder == null || it.folderId == home.activeFolder?.id) && when (home.sourceFilter) {
-                    SourceFilter.ALL -> true
-                    SourceFilter.WEB -> !it.isLocal
-                    SourceFilter.LOCAL -> it.isLocal
-                }
-            }
+            home.scope.rowsIn(home.library).size
         } else if (target == OrderTarget.FOLDERS) {
             visibleFolders(home.folders, home.activeFolder, query).size
         } else {
@@ -427,11 +421,14 @@ private fun ReorderList(home: HomeUiState, actions: SortActions, iconResolver: I
     val sidePadding = with(LocalDensity.current) { 16.dp.toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val sortingBookmarks = draft.target == OrderTarget.BOOKMARKS
-    val bookmarks = remember(home.bookmarks) { home.bookmarks.associateBy { it.id } }
+    val bookmarks = remember(home.bookmarks, home.entries, draft.folder, sortingBookmarks) {
+        if (sortingBookmarks) BookmarkScope(folder = draft.folder).rowsIn(home.library).associate { it.id to it.item }
+        else emptyMap()
+    }
     val tags = remember(home.tags) { home.tags.associateBy { it.id } }
     val folderPaths = remember(home.folders) { LibraryFolders.displayPaths(home.folders) }
-    val counts = remember(home.bookmarks, draft.target) {
-        if (draft.target == OrderTarget.FOLDERS) LibraryOrdering.folderCounts(home.bookmarks)
+    val counts = remember(home.bookmarks, home.entries, draft.target) {
+        if (draft.target == OrderTarget.FOLDERS) LibraryOrdering.folderCounts(home.entries)
         else LibraryOrdering.tagCounts(home.bookmarks)
     }
     val surfaces = AppTheme.surfaces

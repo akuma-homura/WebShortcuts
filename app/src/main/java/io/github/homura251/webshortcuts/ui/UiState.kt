@@ -7,11 +7,22 @@ import io.github.homura251.webshortcuts.data.BookmarkSourceType
 import io.github.homura251.webshortcuts.shortcuts.BrowserOption
 import io.github.homura251.webshortcuts.data.IconSourceMode
 import io.github.homura251.webshortcuts.data.BookmarkTag
+import io.github.homura251.webshortcuts.data.BookmarkSortField
+import io.github.homura251.webshortcuts.data.FolderEntry
+import io.github.homura251.webshortcuts.data.LibrarySnapshot
+import io.github.homura251.webshortcuts.data.LibraryOrdering
 import io.github.homura251.webshortcuts.data.FolderDestination
 import io.github.homura251.webshortcuts.data.LibraryFolders
 import io.github.homura251.webshortcuts.data.TagFilter
 import io.github.homura251.webshortcuts.data.LibrarySortPreferences
 import io.github.homura251.webshortcuts.icons.CropRect
+import java.util.Locale
+
+sealed interface SelectionKey {
+    data class Folder(val folderId: String) : SelectionKey
+    data class Entry(val entryId: String) : SelectionKey
+    data class Bookmark(val bookmarkId: String) : SelectionKey
+}
 
 data class HomeUiState(
     val bookmarks: List<BookmarkItem> = emptyList(),
@@ -29,7 +40,7 @@ data class HomeUiState(
     val tags: List<BookmarkTag> = emptyList(),
     val tagFilter: TagFilter = TagFilter(),
     val selectionMode: Boolean = false,
-    val selectedIds: Set<String> = emptySet(),
+    val selection: Set<SelectionKey> = emptySet(),
     val tagEditor: TagEditorUiState? = null,
     val tagSaving: Boolean = false,
     val tagError: String? = null,
@@ -42,6 +53,7 @@ data class HomeUiState(
     val page: HomePage = HomePage.BOOKMARKS,
     val folderQuery: String = "",
     val folders: List<BookmarkFolder> = emptyList(),
+    val entries: List<FolderEntry> = emptyList(),
     val folder: FolderRoute? = null,
     val folderSaving: Boolean = false,
     val folderError: String? = null,
@@ -51,11 +63,22 @@ data class HomeUiState(
     internal val savedBookmarks: BookmarkScope? = null,
     internal val savedFolder: BookmarkScope? = null,
 ) {
+    internal val library get() = LibrarySnapshot(bookmarks, tags, folders, entries)
+    internal val scope get() = BookmarkScope(query, tagFilter, sourceFilter, activeFolder)
+    internal val canSelect get() = !loading && error == null && !tagSaving && !folderSaving && !transferBusy &&
+        !importingLocal && editor == null && tagEditor == null && reorder == null
     val inFolder get() = page == HomePage.FOLDERS && folder != null
     val folderIndex get() = page == HomePage.FOLDERS && folder == null
     val activeFolder get() = folder.takeIf { inFolder }
-    val canNavigate get() = !loading && error == null && !selectionMode && !transferBusy &&
-        !tagSaving && !folderSaving && !importingLocal && editor == null && tagEditor == null && reorder == null
+    val canNavigate get() = canSelect && !selectionMode
+
+    internal fun visibleKeys(snapshot: LibrarySnapshot = library): Set<SelectionKey> = buildSet {
+        if (page == HomePage.FOLDERS) {
+            visibleFolders(snapshot.folders, activeFolder, if (folderIndex) folderQuery else "")
+                .mapTo(this) { SelectionKey.Folder(it.id) }
+        }
+        if (!folderIndex) scope.rowsIn(snapshot).mapTo(this) { it.key }
+    }
 
     internal val bookmarkScope get() = if (page == HomePage.BOOKMARKS) BookmarkScope(query, tagFilter, sourceFilter)
         else savedBookmarks ?: BookmarkScope()
@@ -114,6 +137,33 @@ data class BookmarkScope(
     val source: SourceFilter = SourceFilter.ALL,
     val folder: FolderRoute? = null,
 )
+
+/** Display, drag and selection share this key. Opening, editing and pinning use the item. */
+internal data class BookmarkRow(val item: BookmarkItem, val entry: FolderEntry? = null) {
+    val id get() = entry?.entryId ?: item.id
+    val key get() = entry?.let { SelectionKey.Entry(it.entryId) } ?: SelectionKey.Bookmark(item.id)
+}
+
+internal fun BookmarkScope.rowsIn(
+    library: LibrarySnapshot,
+    preferences: LibrarySortPreferences = LibrarySortPreferences(bookmarks = BookmarkSortField.MANUAL),
+    locale: Locale = Locale.getDefault(),
+): List<BookmarkRow> {
+    val rows = if (folder?.id != null) {
+        val byId = library.bookmarks.associateBy { it.id }
+        LibraryOrdering.entries(library, folder.id, query, filter, preferences, locale).map {
+            BookmarkRow(byId.getValue(it.bookmarkId), it)
+        }
+    } else {
+        val scope = if (folder == null) library else library.copy(bookmarks = library.unfiled())
+        LibraryOrdering.bookmarks(scope, query, filter, preferences, locale).map { BookmarkRow(it) }
+    }
+    return when (source) {
+        SourceFilter.ALL -> rows
+        SourceFilter.WEB -> rows.filterNot { it.item.isLocal }
+        SourceFilter.LOCAL -> rows.filter { it.item.isLocal }
+    }
+}
 
 /** Apply the same directory boundaries to the displayed list and to a manual reorder. */
 internal fun visibleFolders(
@@ -191,6 +241,8 @@ data class EditorUiState(
     val importingFile: Boolean = false,
     val folderDestination: FolderDestination? = null,
     internal val folderChanged: Boolean = false,
+    internal val entryId: String? = null,
+    val placementCount: Int = 0,
 ) {
     val folderId get() = (folderDestination as? FolderDestination.Existing)?.id
     val newFolder get() = folderDestination as? FolderDestination.New

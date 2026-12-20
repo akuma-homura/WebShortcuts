@@ -97,17 +97,20 @@ class TagUiTest {
     }
 
     @Test fun tagCountsFollowTheFolderQueryAndSourceWithoutApplyingSelectedTags() {
-        val filed = item.copy(folderId = "work", title = "Report")
+        val filed = item.copy(title = "Report")
         val other = filed.copy(id = "second", tagIds = setOf(secondTag.id))
         val untagged = filed.copy(id = "blank", tagIds = emptySet())
         var home by mutableStateOf(HomeUiState(
             loading = false, folders = listOf(BookmarkFolder("work", "Work")),
             bookmarks = listOf(
                 filed, other, untagged,
-                filed.copy(id = "outside", folderId = null),
+                filed.copy(id = "outside"),
                 untagged.copy(id = "mismatch", title = "Budget"),
                 other.copy(id = "offline", url = "", sourceType = BookmarkSourceType.HTML),
             ),
+            entries = listOf(filed.id, other.id, untagged.id, "mismatch", "offline").mapIndexed { index, id ->
+                FolderEntry("row-$index", id, "work", index)
+            },
             page = HomePage.FOLDERS, folder = FolderRoute("work"), query = "Report",
             sourceFilter = SourceFilter.WEB, tags = listOf(tag, secondTag), tagFilter = TagFilter(setOf(tag.id)),
         ))

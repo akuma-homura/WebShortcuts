@@ -78,7 +78,7 @@ class RapidBookmarkDragUiTest {
                     home, resolver, LayoutMode.LIST, onQueryChange = {}, onAdd = {}, onLayoutChange = {},
                     onOpen = { fail("Drag opened a bookmark") }, onPin = {}, onEdit = {}, onRefresh = {},
                     onUpdateShortcut = {}, onDelete = {}, onClearRefreshSummary = {}, sortActions = actions,
-                    tagActions = TagActions(select = { fail("Drag selected a bookmark") }),
+                    selectionActions = SelectionActions(toggle = { fail("Drag selected a bookmark") }),
                 )
             }
         }

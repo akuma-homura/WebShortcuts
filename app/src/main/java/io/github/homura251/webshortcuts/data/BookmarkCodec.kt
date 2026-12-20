@@ -7,9 +7,10 @@ import io.github.homura251.webshortcuts.icons.CropRect
 
 /** Pure serialization, kept separate from Android I/O for deterministic migration tests. */
 object BookmarkCodec {
-    const val SCHEMA_VERSION = 6
+    const val SCHEMA_VERSION = 7
     const val MAX_BOOKMARKS = 2000
-    const val MAX_JSON_BYTES = 4 * 1024 * 1024
+    // Leave room for schema 6 libraries at the previous 4 MiB limit to acquire entries.
+    const val MAX_JSON_BYTES = 6 * 1024 * 1024
     private val iconPath = Regex("icons/(auto|custom)/[a-zA-Z0-9._-]+\\.(webp|png)")
     private val originalPath = Regex("icons/original/[a-zA-Z0-9_-]{1,100}\\.png")
     private val localFile = Regex("[A-Za-z0-9_-]{1,100}\\.(html|mhtml)")
@@ -20,11 +21,8 @@ object BookmarkCodec {
     fun encode(library: LibrarySnapshot): String {
         val items = library.bookmarks
         validate(library)
-        require(items.size <= MAX_BOOKMARKS) { "收藏数量已达到上限（$MAX_BOOKMARKS）" }
-        require(items.map { it.id }.toSet().size == items.size) { "收藏 ID 重复" }
         val records = JSONArray()
         items.forEach { item ->
-            validate(item)
             records.put(JSONObject().apply {
                 put("id", item.id)
                 put("title", item.title)
@@ -48,7 +46,6 @@ object BookmarkCodec {
                 put("createdAt", item.createdAt)
                 put("updatedAt", item.updatedAt)
                 put("tagIds", JSONArray(item.tagIds.sorted()))
-                item.folderId?.let { put("folderId", it) }
             })
         }
         val tags = JSONArray()
@@ -57,7 +54,12 @@ object BookmarkCodec {
         library.folders.forEach {
             folders.put(JSONObject().put("id", it.id).put("name", it.name).put("parentId", it.parentId ?: JSONObject.NULL))
         }
-        return JSONObject().put("schemaVersion", SCHEMA_VERSION).put("bookmarks", records)
+        val entries = JSONArray()
+        library.entries.forEach {
+            entries.put(JSONObject().put("entryId", it.entryId).put("bookmarkId", it.bookmarkId)
+                .put("folderId", it.folderId).put("position", it.position).put("createdAt", it.createdAt))
+        }
+        return JSONObject().put("schemaVersion", SCHEMA_VERSION).put("bookmarks", records).put("entries", entries)
             .put("tags", tags).put("folders", folders).toString()
     }
 
@@ -69,6 +71,8 @@ object BookmarkCodec {
         var version = 1
         var tags = emptyList<BookmarkTag>()
         var folders = emptyList<BookmarkFolder>()
+        val entries = mutableListOf<FolderEntry>()
+        val positions = mutableMapOf<String, Int>()
         val records = if (trimmed.startsWith('[')) JSONArray(trimmed) else {
             val root = JSONObject(trimmed)
             version = root.optInt("schemaVersion", 1)
@@ -87,6 +91,21 @@ object BookmarkCodec {
                 folders = (0 until catalog.length()).map { i -> catalog.getJSONObject(i).let {
                     BookmarkFolder(it.folderString("id"), it.folderString("name"), it.folderReference("parentId"))
                 } }
+            }
+            if (version >= 7) {
+                val placements = root.getJSONArray("entries")
+                for (i in 0 until placements.length()) {
+                    val entry = placements.getJSONObject(i)
+                    val position = entry.nonNegativeLong("position")
+                    require(position <= Int.MAX_VALUE) { "目录位置无效" }
+                    entries += FolderEntry(
+                        entryId = entry.folderString("entryId"),
+                        bookmarkId = entry.folderString("bookmarkId"),
+                        folderId = entry.folderString("folderId"),
+                        position = position.toInt(),
+                        createdAt = entry.nonNegativeLong("createdAt"),
+                    )
+                }
             }
             root.getJSONArray("bookmarks")
         }
@@ -108,7 +127,7 @@ object BookmarkCodec {
             val modeName = record.nullableString("selectedIconSource")
             val mode = if (modeName == null) IconSourceMode.GENERATED
                 else IconSourceMode.entries.firstOrNull { it.name == modeName } ?: IconSourceMode.AUTO
-            BookmarkItem(
+            val item = BookmarkItem(
                 id = id,
                 title = record.nullableString("title") ?: record.nullableString("name")
                     ?: record.nullableString("localDisplayName")?.take(160) ?: URIHostFallback.host(url),
@@ -138,13 +157,25 @@ object BookmarkCodec {
                     require(values.toSet().size == values.size) { "收藏标签重复" }
                     values.toSet()
                 },
-                folderId = if (version >= 6) record.folderReference("folderId") else null,
-            ).also(::validate)
+            )
+            if (version == 6) record.folderReference("folderId")?.let { folderId ->
+                // A lazy upgrade or a second read of the same ZIP must yield the same entry IDs.
+                val seed = "WebShortcuts schema 6\u0000$id\u0000$folderId"
+                val position = positions[folderId] ?: 0
+                entries += FolderEntry(UUID.nameUUIDFromBytes(seed.toByteArray()).toString(),
+                    id, folderId, position, item.createdAt)
+                positions[folderId] = position + 1
+            }
+            item
         }
-        return LibrarySnapshot(items, tags, folders).also(::validate)
+        return LibrarySnapshot(items, tags, folders, entries).also(::validate)
     }
 
     fun validate(library: LibrarySnapshot) {
+        val items = library.bookmarks
+        require(items.size <= MAX_BOOKMARKS) { "收藏数量已达到上限（$MAX_BOOKMARKS）" }
+        require(items.map { it.id }.toSet().size == items.size) { "收藏 ID 重复" }
+        items.forEach(::validate)
         LibraryFolders.validate(library)
         require(library.tags.size <= LibraryTags.MAX_TAGS) { "标签数量超过支持的上限" }
         require(library.tags.map { it.id }.toSet().size == library.tags.size) { "标签 ID 重复" }
@@ -194,6 +225,12 @@ object BookmarkCodec {
 
     // Android's getString coerces numbers and objects. A malformed reference must never
     // silently turn into an unfiled bookmark, a root folder or another folder's ID.
+    private fun JSONObject.nonNegativeLong(name: String): Long {
+        val number = opt(name)
+        require(number is Int || number is Long) { "目录位置或时间格式无效" }
+        return (number as Number).toLong().also { require(it >= 0) { "目录位置或时间无效" } }
+    }
+
     private fun JSONObject.folderString(name: String): String =
         opt(name) as? String ?: throw IllegalArgumentException("文件夹数据格式无效")
 

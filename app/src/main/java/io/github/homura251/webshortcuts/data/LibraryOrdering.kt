@@ -19,15 +19,28 @@ data class LibrarySortPreferences(
 
 class OrderConflictException : IllegalStateException("收藏、文件夹或标签已发生变化，请重新进入整理")
 
-/** Display sorting never mutates the stored, global manual order. */
+/** Display sorting is stable over the global order or the current folder’s own manual order. */
 object LibraryOrdering {
     fun bookmarks(library: LibrarySnapshot, query: String, filter: TagFilter,
                   preferences: LibrarySortPreferences, locale: Locale = Locale.getDefault()): List<BookmarkItem> {
         val items = LibraryTags.filter(library.bookmarks, library.tags, query, filter)
-        if (preferences.bookmarks == BookmarkSortField.MANUAL) return items
+        return if (preferences.bookmarks == BookmarkSortField.MANUAL) items
+            else items.sortedWith(bookmarkComparator(preferences, locale))
+    }
+
+    fun entries(library: LibrarySnapshot, folderId: String, query: String, filter: TagFilter,
+                preferences: LibrarySortPreferences, locale: Locale = Locale.getDefault()): List<FolderEntry> {
+        val items = LibraryTags.filter(library.bookmarks, library.tags, query, filter).associateBy { it.id }
+        val rows = library.entriesIn(folderId).filter { it.bookmarkId in items }
+        if (preferences.bookmarks == BookmarkSortField.MANUAL) return rows
+        val comparator = bookmarkComparator(preferences, locale)
+        return rows.sortedWith { a, b -> comparator.compare(items.getValue(a.bookmarkId), items.getValue(b.bookmarkId)) }
+    }
+
+    private fun bookmarkComparator(preferences: LibrarySortPreferences, locale: Locale): Comparator<BookmarkItem> {
         val names = Collator.getInstance(locale).apply { strength = Collator.SECONDARY }
         // sortedWith is stable: equal values retain their manual positions in either direction.
-        return items.sortedWith { a, b ->
+        return Comparator { a, b ->
             val comparison = when (preferences.bookmarks) {
                 BookmarkSortField.CREATED_AT -> a.createdAt.compareTo(b.createdAt)
                 BookmarkSortField.UPDATED_AT -> a.updatedAt.compareTo(b.updatedAt)
@@ -56,7 +69,7 @@ object LibraryOrdering {
     fun folders(library: LibrarySnapshot, preferences: LibrarySortPreferences,
                 locale: Locale = Locale.getDefault()): List<BookmarkFolder> {
         if (preferences.folders == FolderSortField.MANUAL) return library.folders
-        val counts = folderCounts(library.bookmarks)
+        val counts = folderCounts(library.entries)
         val names = Collator.getInstance(locale).apply { strength = Collator.SECONDARY }
         return library.folders.sortedWith { a, b ->
             directed(if (preferences.folders == FolderSortField.COUNT) (counts[a.id] ?: 0).compareTo(counts[b.id] ?: 0)
@@ -65,8 +78,19 @@ object LibraryOrdering {
     }
 
     /** Only the contents of a folder count here, never its descendants or unrelated tags. */
-    fun folderCounts(items: List<BookmarkItem>): Map<String, Int> =
-        items.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
+    fun folderCounts(entries: List<FolderEntry>): Map<String, Int> =
+        entries.groupingBy { it.folderId }.eachCount()
+
+    fun reorderEntries(library: LibrarySnapshot, folderId: String, baseOrder: List<String>,
+                       orderedScope: List<String>): List<FolderEntry> {
+        val rows = library.entriesIn(folderId)
+        val reordered = reorder(rows, FolderEntry::entryId, baseOrder, orderedScope)
+        // Change only the occupied slots of visible entries. Other folders and hidden rows stay put.
+        val positions = reordered.mapIndexed { i, row -> row.entryId to rows[i].position }.toMap()
+        return library.entries.map { row ->
+            positions[row.entryId]?.let { row.copy(position = it) } ?: row
+        }
+    }
 
     /** Replace only the visible slots, resolving IDs against the latest records under the repo lock. */
     fun <T> reorder(items: List<T>, id: (T) -> String, baseOrder: List<String>, orderedScope: List<String>): List<T> {

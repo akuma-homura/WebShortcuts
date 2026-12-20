@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.homura251.webshortcuts.core.designsystem.widget.AppFolderPicker
 import io.github.homura251.webshortcuts.data.BookmarkItem
+import io.github.homura251.webshortcuts.data.FolderEntry
 import io.github.homura251.webshortcuts.data.BookmarkTag
 import io.github.homura251.webshortcuts.data.BookmarkFolder
 import io.github.homura251.webshortcuts.data.FolderDestination
@@ -51,19 +52,24 @@ class FolderNavigationInteractionTest {
             BookmarkFolder("reading", "稍后阅读"), BookmarkFolder("travel", "旅行计划"),
             BookmarkFolder("apis", "API 参考", "docs"),
         )
-        val items = listOf(
+        val sources = listOf(
             Triple("Kotlin 语言文档", "https://kotlinlang.org/", setOf("docs")),
             Triple("Android 开发者指南", "https://developer.android.com/", setOf("docs")),
             Triple("Material Design 3", "https://m3.material.io/", setOf("design", "reading")),
             Triple("维基百科", "https://zh.wikipedia.org/", emptySet<String>()),
-        ).mapIndexed { index, (title, url, tags) ->
+        )
+        val items = sources.mapIndexed { index, (title, url, _) ->
             BookmarkItem(
                 id = "page-$index", title = title, url = url, createdAt = index + 1L,
-                selectedIconSource = IconSourceMode.GENERATED, folderId = tags.firstOrNull(),
+                selectedIconSource = IconSourceMode.GENERATED,
                 tagIds = if (index == 1 || index == 2) setOf("learn") else emptySet(),
             )
         }
-        compose.showLibrary(HomeUiState(loading = false, bookmarks = items, folders = folders, tags = listOf(BookmarkTag("learn", "学习"))))
+        val entries = sources.mapIndexedNotNull { index, (_, _, targets) ->
+            targets.firstOrNull()?.let { FolderEntry("row-$index", items[index].id, it, index) }
+        }
+        compose.showLibrary(HomeUiState(loading = false, bookmarks = items, folders = folders,
+            tags = listOf(BookmarkTag("learn", "学习")), entries = entries))
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         compose.onNodeWithTag("nav_bookmarks").assert(tab).assertIsSelected()
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
@@ -81,8 +87,8 @@ class FolderNavigationInteractionTest {
         compose.onAllNodesWithTag("library_title").assertAny(hasText("开发文档"))
         compose.onNodeWithTag("nav_folders").assertIsSelected()
         compose.onNodeWithTag("add_bookmark").assertIsEnabled()
-        compose.onNodeWithTag("bookmark_card_page-1").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("bookmark_card_page-2").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_row-1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_row-2").assertDoesNotExist()
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithTag("bookmark_icon_page-1", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
@@ -90,9 +96,9 @@ class FolderNavigationInteractionTest {
         compose.capture("home_screen", "18_folder_home.png")
         compose.onNodeWithTag("card_tag_learn").performScrollTo().performClick()
         compose.onAllNodesWithTag("library_title").assertAny(hasText("开发文档"))
-        compose.onNodeWithTag("bookmark_card_page-0").assertDoesNotExist()
-        compose.onNodeWithTag("bookmark_card_page-2").assertDoesNotExist()
-        compose.onNodeWithTag("bookmark_card_page-1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("bookmark_card_row-0").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_row-2").assertDoesNotExist()
+        compose.onNodeWithTag("bookmark_card_row-1").performScrollTo().assertIsDisplayed()
         compose.capture("home_screen", "33_folder_label_filter.png")
     }
 }
@@ -136,16 +142,34 @@ class FolderLargeTextInteractionTest {
         compose.runOnIdle { assertEquals(2f, layout.density.fontScale, 0f) }
     }
 
+    @Test fun largeTextKeepsTheLastBreadcrumbVisibleAndAllowsADirectJumpToAnyAncestor() {
+        val folders = List(7) { i -> BookmarkFolder("id-$i", "目录层级 $i", if (i == 0) null else "id-${i - 1}") }
+        compose.showLibrary(HomeUiState(loading = false, folders = folders, page = HomePage.FOLDERS, folder = FolderRoute("id-6")))
+        assertLargeText("folder_breadcrumbs")
+        val current = compose.onNodeWithTag("breadcrumb_folder_id-6").assertIsDisplayed().assertIsSelected()
+            .assertHasNoClickAction().assertHeightIsAtLeast(48.dp).fetchSemanticsNode()
+        assertEquals(current.size.width.toFloat(), current.boundsInRoot.width, 1f)
+        assertEquals(current.size.height.toFloat(), current.boundsInRoot.height, 1f)
+        compose.onNodeWithTag("folder_breadcrumbs").performScrollToKey("folder:id-1")
+        compose.onNodeWithTag("breadcrumb_folder_id-1").assertIsEnabled().assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+        compose.onNodeWithTag("breadcrumb_folder_id-1").assertIsSelected().assertHasNoClickAction()
+        compose.onNodeWithTag("folder_breadcrumbs").performScrollToKey("root")
+        compose.onNodeWithTag("breadcrumb_root").performTouchInput { click() }
+        compose.onNodeWithTag("folder_index").assertIsDisplayed()
+    }
+
     @Test fun largeTextLeavesBothLastRowsTouchableAboveTheNavigationAndAddButton() {
         val folders = (1..2000).map { BookmarkFolder("id-$it", "项目资料 / $it") }
         val items = (1..20).map {
             BookmarkItem(
                 id = "page-$it", title = "阅读清单 $it", url = "https://example.org/$it", createdAt = it.toLong(),
-                selectedIconSource = IconSourceMode.GENERATED, folderId = "id-2000",
+                selectedIconSource = IconSourceMode.GENERATED,
             )
         }
         compose.showLibrary(
             HomeUiState(loading = false, bookmarks = items, folders = folders,
+                entries = items.mapIndexed { i, item -> FolderEntry(item.id, item.id, "id-2000", i) },
                 sorting = LibrarySortPreferences(folders = FolderSortField.MANUAL)),
             darkTheme = true,
         )

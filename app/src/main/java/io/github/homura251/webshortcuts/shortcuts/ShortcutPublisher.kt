@@ -65,15 +65,18 @@ class ShortcutPublisher(
         for (item in after) {
             val ids = pins[item.id] ?: continue
             val old = previous[item.id]
-            if (old?.copy(tagIds = item.tagIds, folderId = item.folderId, updatedAt = item.updatedAt) == item) continue
+            if (old?.copy(tagIds = item.tagIds, updatedAt = item.updatedAt) == item) continue
             enableShortcuts(ids)
             if (!updatePins(item, ids)) return@withLauncher false
         }
         true
     }
 
-    suspend fun disable(id: String): Boolean = withLauncher(false) {
-        disablePins(pinsByBookmark()[id].orEmpty(), "此收藏已删除，请在 WebShortcuts 中重新添加")
+    suspend fun disable(id: String): Boolean = disable(setOf(id))
+
+    suspend fun disable(ids: Set<String>): Boolean = withLauncher(false) {
+        val pins = pinsByBookmark()
+        disablePins(ids.flatMap { pins[it].orEmpty() }, "此收藏已删除，请在 WebShortcuts 中重新添加")
         true
     }
 
